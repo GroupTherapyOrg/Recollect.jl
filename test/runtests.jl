@@ -737,6 +737,17 @@ include("conformance.jl")
         @test Recall.lift_value(EpochMs, Dates.Date(2026, 12, 5)) == EpochMs(Dates.DateTime(2026, 12, 5))
         @test Recall.lift_value(EpochMs, Dates.DateTime(2026, 12, 5, 10, 0, 0, 123)).ms == EpochMs(Dates.DateTime(2026, 12, 5, 10, 0, 0, 123)).ms
 
+        # Regression test: destructive table drops emit children before FK parents and CASCADE on Postgres
+        prev_fk_snap = Recall.schema_to_dict(TEST_SCHEMA) # Task has FK owner_id -> User
+        empty_schema = Recall.Schema()
+        mp_drop = Recall.plan(empty_schema; prev_snapshot = prev_fk_snap)
+        drop_ops = [op.table for op in mp_drop.ops if op.kind === :drop_table]
+        @test findfirst(==("task"), drop_ops) < findfirst(==("user"), drop_ops)
+        pg_drop_sql = Recall.compile_migration_sql(mp_drop, :postgres; allow_destructive = true)
+        @test any(s -> s == "DROP TABLE IF EXISTS \"task\" CASCADE;", pg_drop_sql)
+        @test any(s -> s == "DROP TABLE IF EXISTS \"user\" CASCADE;", pg_drop_sql)
+        @test findfirst(s -> occursin("\"task\"", s), pg_drop_sql) < findfirst(s -> occursin("\"user\"", s), pg_drop_sql)
+
         # Verify mount! + HostExtension + Therapy.compile_island WasmGC compilation when Therapy HostExtension is active
         rapp = RecallApp(backend, TEST_SCHEMA)
         tapp = Therapy.App(; title = "Ext Compile Test")

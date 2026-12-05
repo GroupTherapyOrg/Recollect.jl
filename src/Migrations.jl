@@ -153,11 +153,42 @@ function plan(schema::Schema; prev_snapshot::Union{Nothing, AbstractDict} = noth
         end
     end
 
-    # 2. Dropped tables
-    for tname in sort(collect(keys(prev_tables)))
-        if !haskey(curr_tables, tname)
-            push!(ops, MigrationOp(:drop_table, :destructive, tname, Dict{String, Any}("table" => tname), "Drop table `$tname` (destructive)"))
+    # 2. Dropped tables (reverse FK dependency order: children before parents)
+    dropped = String[tname for tname in sort(collect(keys(prev_tables))) if !haskey(curr_tables, tname)]
+    dropped_set = Set(dropped)
+    ordered_drops = String[]
+    remaining = copy(dropped)
+    while !isempty(remaining)
+        progressed = false
+        for tname in copy(remaining)
+            # Can drop `tname` once no other still-remaining dropped table has an FK pointing to `tname`.
+            referenced = false
+            for other in remaining
+                other == tname && continue
+                ot = prev_tables[other]
+                for col in Base.get(ot, "columns", Any[])
+                    fk = Base.get(col, "fk_table", nothing)
+                    if fk == tname && Base.get(col, "name", "") != "id"
+                        referenced = true
+                        break
+                    end
+                end
+                referenced && break
+            end
+            if !referenced
+                push!(ordered_drops, tname)
+                filter!(!=(tname), remaining)
+                progressed = true
+            end
         end
+        if !progressed
+            # Cycle fallback: emit remaining in deterministic sorted order.
+            append!(ordered_drops, remaining)
+            break
+        end
+    end
+    for tname in ordered_drops
+        push!(ops, MigrationOp(:drop_table, :destructive, tname, Dict{String, Any}("table" => tname), "Drop table `$tname` (destructive)"))
     end
 
     # 3. Free-tier structural quota warnings
@@ -315,7 +346,8 @@ function compile_migration_sql(
             end
             push!(stmts, "ALTER TABLE \"$tname\" DROP COLUMN \"$cname\";")
         elseif op.kind === :drop_table
-            push!(stmts, "DROP TABLE IF EXISTS \"$tname\";")
+            suffix = dialect === :postgres ? " CASCADE" : ""
+            push!(stmts, "DROP TABLE IF EXISTS \"$tname\"$suffix;")
         end
     end
     return stmts
