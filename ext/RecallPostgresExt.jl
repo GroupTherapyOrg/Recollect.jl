@@ -3,6 +3,7 @@ module RecallPostgresExt
 using Recall
 using Postgres
 using Postgres: DBInterface
+using Dates
 using JSON
 using SHA
 
@@ -55,6 +56,10 @@ function _pg_row_to_dict(td::Recall.TableDef, row)::Dict{String, Any}
         v = getproperty(row, col.name)
         if v === missing
             d[String(col.name)] = nothing
+        elseif v isa Dates.TimeType
+            d[String(col.name)] = Recall.EpochMs(Dates.DateTime(v)).ms
+        elseif col.type_tag == "bytes" && v isa AbstractVector{UInt8}
+            d[String(col.name)] = Vector{UInt8}(v)
         elseif v isa JSON.LazyValue
             d[String(col.name)] = JSON.parse(v, JSON.JSONText).value
         elseif v isa JSON.JSONText
@@ -388,19 +393,25 @@ function Recall.backend_count(
     end
 end
 
+function _pg_json_str(v)::String
+    v isa JSON.LazyValue && return JSON.parse(v, JSON.JSONText).value
+    v isa JSON.JSONText && return v.value
+    return String(v)
+end
+
 function _decode_pg_changelog_row(schema::Recall.Schema, ch_row)::Recall.ChangeRecord
     tname = String(ch_row.table_name)
     td = Base.get(schema.by_name, tname, nothing)
     pre = if ch_row.pre_json === missing
         nothing
     else
-        p = JSON.parse(String(ch_row.pre_json))
+        p = JSON.parse(_pg_json_str(ch_row.pre_json))
         td === nothing ? p : Recall.changelog_dict_to_row(td, p, :postgres)
     end
     post = if ch_row.post_json === missing
         nothing
     else
-        p = JSON.parse(String(ch_row.post_json))
+        p = JSON.parse(_pg_json_str(ch_row.post_json))
         td === nothing ? p : Recall.changelog_dict_to_row(td, p, :postgres)
     end
     return Recall.ChangeRecord(Int64(ch_row.seq), tname, String(ch_row.row_id), pre, post)

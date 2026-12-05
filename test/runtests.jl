@@ -733,6 +733,10 @@ include("conformance.jl")
         id_wasm = WasmTarget.compile(_test_id_ctor, (String,); optimize = false)
         @test id_wasm[1:4] == UInt8[0x00, 0x61, 0x73, 0x6d]
 
+        # Regression test: Dates.TimeType subtypes (including Postgres Durations.Timestamp) lift cleanly to EpochMs
+        @test Recall.lift_value(EpochMs, Dates.Date(2026, 12, 5)) == EpochMs(Dates.DateTime(2026, 12, 5))
+        @test Recall.lift_value(EpochMs, Dates.DateTime(2026, 12, 5, 10, 0, 0, 123)).ms == EpochMs(Dates.DateTime(2026, 12, 5, 10, 0, 0, 123)).ms
+
         # Verify mount! + HostExtension + Therapy.compile_island WasmGC compilation when Therapy HostExtension is active
         rapp = RecallApp(backend, TEST_SCHEMA)
         tapp = Therapy.App(; title = "Ext Compile Test")

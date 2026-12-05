@@ -92,6 +92,7 @@ function lift_value(::Type{T}, val) where {T}
         val isa EpochMs && return val
         val isa Integer && return EpochMs(Int64(val))
         val isa Dates.DateTime && return EpochMs(val)
+        val isa Dates.TimeType && return EpochMs(Dates.DateTime(val))
         if val isa AbstractString
             s = strip(val)
             if occursin(r"^-?[0-9]{1,19}$", s)
