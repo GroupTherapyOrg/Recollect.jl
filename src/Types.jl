@@ -19,7 +19,7 @@ struct Id{T}
     val::String
     function Id{T}(s::AbstractString) where {T}
         str = String(s)
-        isempty(str) && throw(ArgumentError("Id{$T} cannot be empty"))
+        isempty(str) && throw(ArgumentError("Id cannot be empty"))
         return new{T}(str)
     end
 end

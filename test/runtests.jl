@@ -725,6 +725,14 @@ include("conformance.jl")
         ex_bytes = ext._pull_field_expr(Vector{UInt8}, Int32(4), :_r)
         @test occursin("_rc_pull_bytes", string(ex_bytes))
 
+        # Regression test: Recall.Id{T}(s) must compile cleanly under WasmTarget without dynamic Type formatting
+        function _test_id_ctor(s::String)::Int64
+            id = Recall.Id{Task}(s)
+            return Int64(ncodeunits(id.val))
+        end
+        id_wasm = WasmTarget.compile(_test_id_ctor, (String,); optimize = false)
+        @test id_wasm[1:4] == UInt8[0x00, 0x61, 0x73, 0x6d]
+
         # Verify mount! + HostExtension + Therapy.compile_island WasmGC compilation when Therapy HostExtension is active
         rapp = RecallApp(backend, TEST_SCHEMA)
         tapp = Therapy.App(; title = "Ext Compile Test")
