@@ -102,7 +102,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U recall -d recall_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -134,6 +134,13 @@ jobs:
             end
             sc = Recall.Schema(PgItem)
             dsn = "postgresql://recall:recall_ci_password@127.0.0.1:5432/recall_test"
+            # Reset tables left by the prior conformance suite so postgres_backend
+            # exercises its default non-destructive migration path on a clean DB.
+            pool = Postgres.ConnectionPool(dsn)
+            Postgres.with_connection(pool) do conn
+                Postgres.execute(conn, "DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+            end
+            close(pool)
             b = Recall.postgres_backend(dsn, sc)
 
             @query auth=:public function pg_list(ctx::QueryCtx; only_open::Bool=true)::Vector{PgItem}
