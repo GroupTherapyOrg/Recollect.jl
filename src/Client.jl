@@ -88,9 +88,20 @@ end
 
 function _lift_rpc_result(::Type{T}, val) where {T}
     T === Any && return val
-    if T <: AbstractVector && val isa AbstractVector
+    if Nothing <: T
+        (val === nothing || val === missing) && return nothing
+        return _lift_rpc_result(Base.nonnothingtype(T), val)
+    end
+    if T <: PageResult && val isa AbstractDict
+        E = T.parameters[1]
+        items = _lift_rpc_result(Vector{E}, Base.get(val, "items", Any[]))
+        nc_raw = Base.get(val, "next_cursor", nothing)
+        nc = (nc_raw === nothing || nc_raw === missing) ? nothing : String(nc_raw)
+        hm = Bool(Base.get(val, "has_more", false))
+        return PageResult{E}(items, nc, hm)
+    elseif T <: AbstractVector && val isa AbstractVector
         E = eltype(T)
-        return E[_is_recall_table(E) ? lift_row(E, x) : lift_value(E, x) for x in val]
+        return E[_lift_rpc_result(E, x) for x in val]
     elseif _is_recall_table(T) && val isa AbstractDict
         return lift_row(T, val)
     else

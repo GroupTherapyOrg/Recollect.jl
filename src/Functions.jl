@@ -7,7 +7,7 @@ struct FunctionDef
     name::Symbol
     kind::Symbol              # :query | :mutation | :action
     fn::Function
-    auth::Symbol              # :required | :public
+    auth::Symbol              # :required | :public | :internal
     return_type::Type
     arg_names::Vector{Symbol}
     arg_types::Vector{Type}
@@ -15,6 +15,25 @@ struct FunctionDef
     kwarg_types::Vector{Type}
     source_file::String
     source_line::Int
+    min_pos_args::Int
+    max_pos_args::Int
+end
+
+function FunctionDef(
+    name::Symbol,
+    kind::Symbol,
+    fn::Function,
+    auth::Symbol,
+    return_type::Type,
+    arg_names::Vector{Symbol},
+    arg_types::Vector{Type},
+    kwarg_names::Vector{Symbol},
+    kwarg_types::Vector{Type},
+    source_file::String,
+    source_line::Int,
+)
+    n = length(arg_names)
+    return FunctionDef(name, kind, fn, auth, return_type, arg_names, arg_types, kwarg_names, kwarg_types, source_file, source_line, n, n)
 end
 
 mutable struct FunctionRegistry
@@ -52,7 +71,7 @@ function _parse_fn_macro_args(kind::Symbol, args...)
         if a isa Expr && a.head === :(=) && a.args[1] === :auth
             v = a.args[2]
             val = v isa QuoteNode ? v.value : v
-            (val === :required || val === :public) || throw(ArgumentError("auth must be :required or :public, got $v"))
+            (val === :required || val === :public || val === :internal) || throw(ArgumentError("auth must be :required, :public, or :internal, got $v"))
             auth = val
         else
             fn_ex = a
@@ -78,14 +97,18 @@ function _extract_signature_meta(fn_ex::Expr)
     arg_type_exprs = Any[]
     kw_names = Symbol[]
     kw_type_exprs = Any[]
+    min_pos = 0
+    max_pos = 0
+    has_varargs = false
 
     pos_idx = 0
     for a in call_ex.args[2:end]
         if a isa Expr && a.head === :parameters
             for kw in a.args
+                (kw isa Expr && kw.head === :...) && continue
                 decl = (kw isa Expr && kw.head === :kw) ? kw.args[1] : kw
                 if decl isa Expr && decl.head === :(::)
-                    push!(kw_names, decl.args[1])
+                    push!(kw_names, decl.args[1] isa Symbol ? decl.args[1] : :_kw)
                     push!(kw_type_exprs, decl.args[2])
                 elseif decl isa Symbol
                     push!(kw_names, decl)
@@ -95,22 +118,37 @@ function _extract_signature_meta(fn_ex::Expr)
         else
             pos_idx += 1
             pos_idx == 1 && continue # skip ctx::QueryCtx / MutationCtx / ActionCtx
-            decl = (a isa Expr && a.head === :kw) ? a.args[1] : a
+            if a isa Expr && a.head === :...
+                has_varargs = true
+                continue
+            end
+            is_opt = a isa Expr && a.head === :kw
+            is_opt || (min_pos += 1)
+            max_pos += 1
+            decl = is_opt ? a.args[1] : a
             if decl isa Expr && decl.head === :(::)
-                push!(arg_names, decl.args[1])
-                push!(arg_type_exprs, decl.args[2])
+                if length(decl.args) == 1
+                    push!(arg_names, Symbol("_arg", pos_idx - 1))
+                    push!(arg_type_exprs, decl.args[1])
+                else
+                    push!(arg_names, decl.args[1] isa Symbol ? decl.args[1] : Symbol("_arg", pos_idx - 1))
+                    push!(arg_type_exprs, decl.args[2])
+                end
             elseif decl isa Symbol
                 push!(arg_names, decl)
                 push!(arg_type_exprs, :Any)
             end
         end
     end
-    return fname, ret_type_ex, arg_names, arg_type_exprs, kw_names, kw_type_exprs
+    if has_varargs
+        max_pos = typemax(Int)
+    end
+    return fname, ret_type_ex, arg_names, arg_type_exprs, kw_names, kw_type_exprs, min_pos, max_pos
 end
 
 function _build_fn_macro(kind::Symbol, src::LineNumberNode, args...)
     auth, fn_ex = _parse_fn_macro_args(kind, args...)
-    fname, ret_type_ex, arg_names, arg_type_exprs, kw_names, kw_type_exprs = _extract_signature_meta(fn_ex)
+    fname, ret_type_ex, arg_names, arg_type_exprs, kw_names, kw_type_exprs, min_pos, max_pos = _extract_signature_meta(fn_ex)
     sfile = String(src.file)
     sline = Int(src.line)
     return quote
@@ -129,6 +167,8 @@ function _build_fn_macro(kind::Symbol, src::LineNumberNode, args...)
                 Type[$(map(esc, kw_type_exprs)...)],
                 $sfile,
                 $sline,
+                $min_pos,
+                $max_pos,
             ),
         )
         $(esc(fname))
@@ -174,6 +214,7 @@ function run_query(
     kwargs...,
 )
     fdef.kind === :query || throw(RecallError(:wrong_function_kind, "`$(fdef.name)` is not a @query"))
+    is_auth_expired(auth) && throw(RecallError(:auth_expired, "Authentication token expired"; status = 401))
     if fdef.auth === :required && auth === nothing
         throw(RecallError(:unauthenticated, "Query `$(fdef.name)` requires authentication"; status = 401))
     end
@@ -218,9 +259,11 @@ function run_mutation(
     max_retries::Int = 5,
     max_rows_read::Int = 5000,
     max_writes::Int = 100,
+    max_row_bytes::Int = 32 * 1024,
     kwargs...,
 )
     fdef.kind === :mutation || throw(RecallError(:wrong_function_kind, "`$(fdef.name)` is not a @mutation"))
+    is_auth_expired(auth) && throw(RecallError(:auth_expired, "Authentication token expired"; status = 401))
     if fdef.auth === :required && auth === nothing
         throw(RecallError(:unauthenticated, "Mutation `$(fdef.name)` requires authentication"; status = 401))
     end
@@ -238,6 +281,7 @@ function run_mutation(
                 0,
                 max_rows_read,
                 max_writes,
+                max_row_bytes,
             )
             r = fdef.fn(mctx, args...; kwargs...)
             return (snap_ver, mctx, r)
@@ -263,14 +307,22 @@ function run_mutation(
     registry::FunctionRegistry = default_registry(),
     auth::Union{Nothing, AuthContext} = nothing,
     max_retries::Int = 5,
+    max_row_bytes::Int = 32 * 1024,
     kwargs...,
 )
     fdef = get_function_def(registry, :mutation, nameof(fn))
-    return run_mutation(backend, schema, fdef, args...; auth = auth, max_retries = max_retries, kwargs...)
+    return run_mutation(backend, schema, fdef, args...; auth = auth, max_retries = max_retries, max_row_bytes = max_row_bytes, kwargs...)
 end
 
 function run_mutation(ctx::ActionCtx, fn::Function, args...; kwargs...)
-    return run_mutation(ctx.backend, ctx.schema, fn, args...; registry = ctx.registry, auth = ctx.auth, kwargs...).result
+    mr = run_mutation(ctx.backend, ctx.schema, fn, args...; registry = ctx.registry, auth = ctx.auth, kwargs...)
+    if ctx.broker !== nothing && !isempty(mr.changes)
+        try
+            broadcast_changes!(ctx.broker, mr.changes, mr.commit_ver)
+        catch
+        end
+    end
+    return mr.result
 end
 
 """Execute a registered `@action`."""
@@ -281,13 +333,15 @@ function run_action(
     args...;
     registry::FunctionRegistry = default_registry(),
     auth::Union{Nothing, AuthContext} = nothing,
+    broker::Any = nothing,
     kwargs...,
 )
     fdef.kind === :action || throw(RecallError(:wrong_function_kind, "`$(fdef.name)` is not an @action"))
+    is_auth_expired(auth) && throw(RecallError(:auth_expired, "Authentication token expired"; status = 401))
     if fdef.auth === :required && auth === nothing
         throw(RecallError(:unauthenticated, "Action `$(fdef.name)` requires authentication"; status = 401))
     end
-    ctx = ActionCtx(backend, schema, auth, registry)
+    ctx = ActionCtx(backend, schema, auth, registry, broker)
     return fdef.fn(ctx, args...; kwargs...)
 end
 
@@ -298,10 +352,11 @@ function run_action(
     args...;
     registry::FunctionRegistry = default_registry(),
     auth::Union{Nothing, AuthContext} = nothing,
+    broker::Any = nothing,
     kwargs...,
 )
     fdef = get_function_def(registry, :action, nameof(fn))
-    return run_action(backend, schema, fdef, args...; registry = registry, auth = auth, kwargs...)
+    return run_action(backend, schema, fdef, args...; registry = registry, auth = auth, broker = broker, kwargs...)
 end
 
 function get_function_def(reg::FunctionRegistry, kind::Symbol, name::Symbol)::FunctionDef

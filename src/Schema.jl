@@ -71,10 +71,19 @@ function table_def(::Type{T}) where {T}
 end
 
 function _camel_to_snake(s::AbstractString)::String
+    chars = collect(s)
     out = IOBuffer()
-    for (i, c) in enumerate(s)
+    n = length(chars)
+    for i in 1:n
+        c = chars[i]
         if isuppercase(c)
-            i > 1 && write(out, '_')
+            if i > 1
+                prev = chars[i - 1]
+                has_next_lower = i < n && islowercase(chars[i + 1])
+                if islowercase(prev) || isdigit(prev) || (isuppercase(prev) && has_next_lower)
+                    write(out, '_')
+                end
+            end
             write(out, lowercase(c))
         else
             write(out, c)
@@ -126,11 +135,47 @@ end
 function _format_const_default(val)::Union{Nothing, String}
     val === nothing && return "NULL"
     val isa Bool && return val ? "1" : "0"
+    val isa EpochMs && return string(val.ms)
     val isa Integer && return string(Int64(val))
     val isa AbstractFloat && return string(check_finite(val))
     val isa AbstractString && return "'" * replace(String(val), "'" => "''") * "'"
     val isa Enum && return string(Int32(val))
     return nothing
+end
+
+const _PURE_DEFAULT_WRAPPERS = Set{Symbol}([:Int8, :Int16, :Int32, :Int64, :UInt8, :UInt16, :UInt32, :UInt64, :Float32, :Float64, :EpochMs, :String])
+
+function _ctor_leaf_symbol(ex)::Union{Nothing, Symbol}
+    ex isa Symbol && return ex
+    ex isa GlobalRef && return ex.name
+    if ex isa Expr && ex.head === :. && length(ex.args) == 2 && ex.args[2] isa QuoteNode
+        return ex.args[2].value isa Symbol ? ex.args[2].value : nothing
+    end
+    return nothing
+end
+
+function _is_literal_scalar_expr(ex)::Bool
+    ex === nothing && return true
+    (ex isa Bool || ex isa Integer || ex isa AbstractFloat || ex isa AbstractString) && return true
+    if ex isa Expr && ex.head === :call && length(ex.args) == 2 && (ex.args[1] === :- || ex.args[1] === :+)
+        return ex.args[2] isa Integer || ex.args[2] isa AbstractFloat
+    end
+    return false
+end
+
+function _is_pure_const_default_expr(ex)::Bool
+    ex isa Expr || return true
+    if ex.head === :call
+        if length(ex.args) == 2 && (ex.args[1] === :- || ex.args[1] === :+)
+            return _is_literal_scalar_expr(ex)
+        end
+        if length(ex.args) == 2
+            sym = _ctor_leaf_symbol(ex.args[1])
+            return sym !== nothing && (sym in _PURE_DEFAULT_WRAPPERS) && _is_literal_scalar_expr(ex.args[2])
+        end
+        return false
+    end
+    return false
 end
 
 """
@@ -195,11 +240,12 @@ macro table(ex)
     for (fname, ftype, has_def, def_ex) in col_specs
         def_fn_ex = has_def ? :( () -> $(esc(def_ex)) ) : :(nothing)
         def_const_ex = if has_def
-            # Evaluate constant default at definition time only for literals/enums; dynamic calls like now_utc_ms() stay runtime-only
-            if def_ex isa Expr && def_ex.head === :call
-                :(nothing)
-            else
+            # Evaluate constant default at definition time for literals, enums, and pure literal-wrapped
+            # constructors (Int32(0), Int64(0), Float64(0.0), EpochMs(0)); dynamic calls like now_utc_ms() stay runtime-only.
+            if _is_pure_const_default_expr(def_ex)
                 :(Recall._format_const_default($(esc(def_ex))))
+            else
+                :(nothing)
             end
         else
             :(nothing)

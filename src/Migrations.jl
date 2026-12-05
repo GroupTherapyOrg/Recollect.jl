@@ -221,6 +221,10 @@ function _col_ddl(col::AbstractDict, dialect::Symbol)::String
         def = _validate_default_sql(raw_def, String(col["type"]))
         if col["type"] == "bool" && dialect === :postgres && def != "NULL"
             def = def == "1" ? "TRUE" : "FALSE"
+        elseif col["type"] == "epoch_ms" && dialect === :postgres && def != "NULL"
+            ms = parse(Int64, def)
+            dt_str = Dates.format(Dates.DateTime(EpochMs(ms)), Dates.dateformat"yyyy-mm-ddTHH:MM:SS.sss")
+            def = "'$(dt_str)Z'"
         end
         push!(parts, "DEFAULT $def")
     end
@@ -233,12 +237,19 @@ function _col_ddl(col::AbstractDict, dialect::Symbol)::String
 end
 
 """
-    compile_migration_sql(mp::MigrationPlan, dialect::Symbol; allow_destructive = false) -> Vector{String}
+    compile_migration_sql(mp::MigrationPlan, dialect::Symbol; allow_destructive = false, allow_staged_expand = false) -> Vector{String}
 
 Compile a verified `MigrationPlan` into dialect-safe DDL statements (`:sqlite` with `STRICT`
 tables & O(1) `BEFORE` validation triggers, or `:postgres` with zero-downtime constraints).
+Non-nullable `add_column` ops without a constant default fail closed with `:staged_backfill_required`
+unless `allow_staged_expand = true` (which emits a nullable expand column).
 """
-function compile_migration_sql(mp::MigrationPlan, dialect::Symbol; allow_destructive::Bool = false)::Vector{String}
+function compile_migration_sql(
+    mp::MigrationPlan,
+    dialect::Symbol;
+    allow_destructive::Bool = false,
+    allow_staged_expand::Bool = false,
+)::Vector{String}
     if mp.safety === :destructive && !allow_destructive
         throw(RecallError(:destructive_migration_blocked, "Migration contains destructive operations; pass `allow_destructive = true` after verifying zero query references"))
     end
@@ -252,7 +263,20 @@ function compile_migration_sql(mp::MigrationPlan, dialect::Symbol; allow_destruc
             push!(stmts, "CREATE TABLE IF NOT EXISTS \"$tname\" ($cols)$suffix;")
         elseif op.kind === :add_column
             col = op.payload["column"]
-            push!(stmts, "ALTER TABLE \"$tname\" ADD COLUMN $(_col_ddl(col, dialect));")
+            needs_staged = op.safety === :staged_backfill || (!Bool(Base.get(col, "nullable", false)) && Base.get(col, "default_sql", nothing) === nothing)
+            if needs_staged
+                if !allow_staged_expand
+                    throw(RecallError(
+                        :staged_backfill_required,
+                        "Adding non-nullable column `$tname.$(col["name"])` without a constant default requires staged Expand -> Backfill -> Contract; pass `allow_staged_expand = true` to emit nullable expand DDL",
+                    ))
+                end
+                expand_col = copy(col)
+                expand_col["nullable"] = true
+                push!(stmts, "ALTER TABLE \"$tname\" ADD COLUMN $(_col_ddl(expand_col, dialect));")
+            else
+                push!(stmts, "ALTER TABLE \"$tname\" ADD COLUMN $(_col_ddl(col, dialect));")
+            end
         elseif op.kind === :tighten_not_null
             col = op.payload["column"]
             cname = _validate_ident(col["name"], "column")
@@ -285,6 +309,10 @@ function compile_migration_sql(mp::MigrationPlan, dialect::Symbol; allow_destruc
             ))
         elseif op.kind === :drop_column
             cname = _validate_ident(op.payload["column"], "column")
+            if dialect === :sqlite
+                push!(stmts, "DROP TRIGGER IF EXISTS \"_recall_nn_$(tname)_$(cname)_ins\";")
+                push!(stmts, "DROP TRIGGER IF EXISTS \"_recall_nn_$(tname)_$(cname)_upd\";")
+            end
             push!(stmts, "ALTER TABLE \"$tname\" DROP COLUMN \"$cname\";")
         elseif op.kind === :drop_table
             push!(stmts, "DROP TABLE IF EXISTS \"$tname\";")
@@ -423,4 +451,124 @@ function verify(schema::Schema; target::Symbol = :edge)::Dict{String, Any}
         "schema_sha256" => schema_sha256(schema),
         "diagnostics" => diags,
     )
+end
+
+function _persisted_snapshot_after_migrate(schema::Schema, mp::MigrationPlan, allow_staged_expand::Bool)::Dict{String, Any}
+    snap = schema_to_dict(schema)
+    allow_staged_expand || return snap
+    staged_cols = Set{Tuple{String, String}}()
+    for op in mp.ops
+        if op.kind === :add_column && op.safety === :staged_backfill
+            col = op.payload["column"]
+            push!(staged_cols, (op.table, String(col["name"])))
+        end
+    end
+    isempty(staged_cols) && return snap
+    for t in snap["tables"]
+        tname = String(t["name"])
+        for c in t["columns"]
+            if (tname, String(c["name"])) in staged_cols
+                c["nullable"] = true
+            end
+        end
+    end
+    return snap
+end
+
+"""
+    migrate!(backend, schema; allow_destructive = false, allow_staged_expand = false) -> Dict{String, Any}
+
+Incrementally diff `schema` against the backend's stored `schema_snapshot`, compile
+dialect-safe DDL, apply inside a transaction, and record history in `_recall_migrations`.
+"""
+function migrate!(
+    b::AbstractRecallBackend,
+    schema::Schema;
+    allow_destructive::Bool = false,
+    allow_staged_expand::Bool = false,
+)::Dict{String, Any}
+    error("migrate! not implemented for $(typeof(b))")
+end
+
+function migrate!(
+    b::MemoryBackend,
+    schema::Schema;
+    allow_destructive::Bool = false,
+    allow_staged_expand::Bool = false,
+)::Dict{String, Any}
+    return lock(b.lock) do
+        prev = b.schema_snapshot
+        mp = plan(schema; prev_snapshot = prev)
+        if isempty(mp.ops)
+            if b.schema_snapshot === nothing
+                b.schema_snapshot = schema_to_dict(schema)
+            end
+            return Dict{String, Any}(
+                "applied" => false,
+                "ops" => 0,
+                "safety" => "none",
+                "from_sha256" => mp.from_sha256,
+                "to_sha256" => mp.to_sha256,
+            )
+        end
+        compile_migration_sql(mp, :sqlite; allow_destructive = allow_destructive, allow_staged_expand = allow_staged_expand)
+        staged_tables = deepcopy(b.tables)
+        for op in mp.ops
+            if op.kind === :create_table
+                staged_tables[op.table] = Dict{String, Dict{String, Any}}()
+            elseif op.kind === :drop_table
+                delete!(staged_tables, op.table)
+            elseif op.kind === :add_column
+                tbl = get!(staged_tables, op.table) do
+                    Dict{String, Dict{String, Any}}()
+                end
+                col = op.payload["column"]
+                cname = String(col["name"])
+                td = schema[op.table]
+                cdef = first(c for c in td.columns if String(c.name) == cname)
+                def_val = cdef.has_default && cdef.default_fn !== nothing ? lower_value(cdef.default_fn(), :sqlite) : nothing
+                for (_, row) in tbl
+                    haskey(row, cname) || (row[cname] = def_val)
+                end
+            elseif op.kind === :drop_column
+                tbl = Base.get(staged_tables, op.table, nothing)
+                cname = String(op.payload["column"])
+                if tbl !== nothing
+                    for (_, row) in tbl
+                        delete!(row, cname)
+                    end
+                end
+            elseif op.kind === :tighten_not_null
+                tbl = Base.get(staged_tables, op.table, nothing)
+                cname = String(op.payload["column"]["name"])
+                if tbl !== nothing
+                    for (_, row) in tbl
+                        Base.get(row, cname, nothing) === nothing && throw(RecallError(:constraint_violation, "Cannot tighten NOT NULL on `$(op.table).$cname`: NULL values present"; status = 400))
+                    end
+                end
+            end
+        end
+        b.tables = staged_tables
+        next_snap = _persisted_snapshot_after_migrate(schema, mp, allow_staged_expand)
+        idx = isempty(b.migrations) ? 1 : (Int(b.migrations[end]["idx"]) + 1)
+        tag = lpad(string(idx), 4, '0') * "_" * String(mp.safety)
+        checksum = bytes2hex(SHA.sha256(_canonical_json(next_snap)))
+        push!(b.migrations, Dict{String, Any}(
+            "idx" => idx,
+            "tag" => tag,
+            "checksum" => checksum,
+            "applied_at_ms" => now_utc_ms().ms,
+        ))
+        b.schema_snapshot = next_snap
+        return Dict{String, Any}(
+            "applied" => true,
+            "ops" => length(mp.ops),
+            "safety" => String(mp.safety),
+            "idx" => idx,
+            "tag" => tag,
+            "checksum" => checksum,
+            "from_sha256" => mp.from_sha256,
+            "to_sha256" => mp.to_sha256,
+        )
+    end
 end

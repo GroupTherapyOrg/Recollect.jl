@@ -110,6 +110,11 @@ jobs:
         with:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v2
+      - name: Run full test suite (including Postgres 16 conformance)
+        env:
+          RECALL_TEST_PG_DSN: postgresql://recall:recall_ci_password@127.0.0.1:5432/recall_test
+        run: |
+          julia --project=. -e 'using Pkg; Pkg.test()'
       - name: Verify Postgres extension (RecallPostgresExt)
         run: |
           julia --startup-file=no -e '

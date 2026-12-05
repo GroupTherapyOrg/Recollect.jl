@@ -8,6 +8,8 @@ mutable struct RecallApp{B <: AbstractRecallBackend}
     target::Symbol
     migrations_dir::String
     last_error::Union{Nothing, Dict{String, Any}}
+    max_rpc_body_bytes::Int
+    max_row_bytes::Int
 end
 
 function RecallApp(
@@ -16,9 +18,17 @@ function RecallApp(
     registry::FunctionRegistry = default_registry(),
     target::Symbol = :edge,
     migrations_dir::AbstractString = "recall/migrations",
+    max_rpc_body_bytes::Int = 1_048_576,
+    max_row_bytes::Int = 32 * 1024,
 ) where {B <: AbstractRecallBackend}
     broker = SyncBroker(backend, schema; registry = registry)
-    return RecallApp{B}(backend, schema, registry, broker, target, String(migrations_dir), nothing)
+    return RecallApp{B}(backend, schema, registry, broker, target, String(migrations_dir), nothing, max_rpc_body_bytes, max_row_bytes)
+end
+
+"""Clear sticky `last_error` on a `RecallApp` after investigating an internal 500 error."""
+function clear_error!(app::RecallApp)::Nothing
+    app.last_error = nothing
+    return nothing
 end
 
 """Machine-readable status payload for `GET /_recall/status` (coding agents & dev overlay)."""
@@ -61,8 +71,12 @@ function handle_rpc_request(
     raw_kwargs = Base.get(payload, "kwargs", Dict{String, Any}())
 
     try
+        if is_auth_expired(auth)
+            throw(RecallError(:auth_expired, "Authentication token expired"; status = 401))
+        end
         fdef = _lookup_function_by_name(app.registry, kind, raw_fname)
-        coerced_args = _coerce_call_args(fdef.arg_types, raw_args)
+        fdef.auth === :internal && throw(RecallError(:forbidden, "Internal function `$(fdef.name)` cannot be invoked over RPC"; status = 403))
+        coerced_args = _coerce_call_args(fdef, raw_args)
         coerced_kw = _extract_whitelisted_kwargs(fdef, raw_kwargs)
         if kind === :query
             qr = run_query(app.backend, app.schema, fdef, coerced_args...; auth = auth, coerced_kw...)
@@ -72,7 +86,7 @@ function handle_rpc_request(
                 "result" => _serialize_query_result(qr.result),
             ))
         elseif kind === :mutation
-            mr = run_mutation(app.backend, app.schema, fdef, coerced_args...; auth = auth, coerced_kw...)
+            mr = run_mutation(app.backend, app.schema, fdef, coerced_args...; auth = auth, max_row_bytes = app.max_row_bytes, coerced_kw...)
             try
                 broadcast_changes!(app.broker, mr.changes, mr.commit_ver)
             catch
@@ -83,7 +97,7 @@ function handle_rpc_request(
                 "result" => _serialize_query_result(mr.result),
             ))
         else
-            res = run_action(app.backend, app.schema, fdef, coerced_args...; registry = app.registry, auth = auth, coerced_kw...)
+            res = run_action(app.backend, app.schema, fdef, coerced_args...; registry = app.registry, auth = auth, broker = app.broker, coerced_kw...)
             return (200, Dict{String, Any}(
                 "ok" => true,
                 "result" => _serialize_query_result(res),

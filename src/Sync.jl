@@ -26,6 +26,12 @@ mutable struct SyncBroker{B <: AbstractRecallBackend}
     subs::Dict{String, Dict{String, QuerySubscription}} # client_id -> (sub_id -> sub)
     senders::Dict{String, Function}                     # client_id -> (json_str::String -> Nothing)
     send_locks::Dict{String, ReentrantLock}             # per-client serialization lock
+    client_auth::Dict{String, Union{Nothing, AuthContext}}
+    last_pushed_ver::Dict{String, Int64}
+    coalesce_lock::ReentrantLock
+    pending_coalesce_changes::Vector{ChangeRecord}
+    pending_coalesce_ver::Int64
+    coalesce_timer::Union{Nothing, Timer}
 end
 
 function SyncBroker(
@@ -41,15 +47,28 @@ function SyncBroker(
         Dict{String, Dict{String, QuerySubscription}}(),
         Dict{String, Function}(),
         Dict{String, ReentrantLock}(),
+        Dict{String, Union{Nothing, AuthContext}}(),
+        Dict{String, Int64}(),
+        ReentrantLock(),
+        ChangeRecord[],
+        Int64(0),
+        nothing,
     )
 end
 
-function register_client!(broker::SyncBroker, client_id::AbstractString, send_fn::Function)::Nothing
+function register_client!(
+    broker::SyncBroker,
+    client_id::AbstractString,
+    send_fn::Function;
+    auth::Union{Nothing, AuthContext} = nothing,
+)::Nothing
     lock(broker.lock) do
         cid = String(client_id)
         broker.subs[cid] = Dict{String, QuerySubscription}()
         broker.senders[cid] = send_fn
         broker.send_locks[cid] = ReentrantLock()
+        broker.client_auth[cid] = auth
+        broker.last_pushed_ver[cid] = Int64(-1)
     end
     return nothing
 end
@@ -60,8 +79,68 @@ function unregister_client!(broker::SyncBroker, client_id::AbstractString)::Noth
         delete!(broker.subs, cid)
         delete!(broker.senders, cid)
         delete!(broker.send_locks, cid)
+        delete!(broker.client_auth, cid)
+        delete!(broker.last_pushed_ver, cid)
     end
     return nothing
+end
+
+"""Send a serialized frame to `client_id` while holding `broker.send_locks[cid]`."""
+function send_to_client!(broker::SyncBroker, client_id::AbstractString, frame::AbstractString)::Bool
+    cid = String(client_id)
+    sender, slock = lock(broker.lock) do
+        (Base.get(broker.senders, cid, nothing), Base.get(broker.send_locks, cid, nothing))
+    end
+    sender === nothing && return false
+    try
+        if slock !== nothing
+            lock(slock) do
+                sender(String(frame))
+            end
+        else
+            sender(String(frame))
+        end
+        return true
+    catch
+        return false
+    end
+end
+
+"""
+    revoke_user!(broker, uid; reason = "revoked") -> Int
+
+Invalidate active subscriptions for every connected client matching `uid` and emit
+`ReauthRequired` over their WebSocket channel. Returns the number of clients notified.
+"""
+function revoke_user!(broker::SyncBroker, uid::AbstractString; reason::AbstractString = "revoked")::Int
+    target_uid = String(uid)
+    cids = String[]
+    lock(broker.lock) do
+        for (cid, auth) in broker.client_auth
+            matched = auth !== nothing && auth.uid == target_uid
+            if !matched && haskey(broker.subs, cid)
+                matched = any(s -> s.auth !== nothing && s.auth.uid == target_uid, values(broker.subs[cid]))
+            end
+            if matched
+                push!(cids, cid)
+                if haskey(broker.subs, cid)
+                    empty!(broker.subs[cid])
+                end
+                broker.client_auth[cid] = nothing
+            end
+        end
+    end
+    isempty(cids) && return 0
+    frame = JSON.json(Dict{String, Any}(
+        "type" => "ReauthRequired",
+        "reason" => String(reason),
+        "uid" => target_uid,
+    ))
+    notified = 0
+    for cid in cids
+        send_to_client!(broker, cid, frame) && (notified += 1)
+    end
+    return notified
 end
 
 function _serialize_query_result(val)
@@ -97,9 +176,17 @@ function _serialize_query_result(val)
 end
 
 function _dedup_key(sub::QuerySubscription, fdef::FunctionDef)::String
-    # Always partition by authenticated uid (even on :public queries) so a public
-    # query that optionally personalizes output from ctx.auth never leaks across users.
-    auth_part = sub.auth === nothing ? "__anon__" : sub.auth.uid
+    # Always partition by authenticated uid, role, and is_owner (even on :public queries)
+    # so role transitions or user personalization never leak across sessions.
+    auth_part = if sub.auth === nothing
+        "__anon__"
+    else
+        Dict{String, Any}(
+            "uid" => sub.auth.uid,
+            "role" => String(sub.auth.role),
+            "is_owner" => sub.auth.is_owner,
+        )
+    end
     return bytes2hex(SHA.sha256(_canonical_json(Dict{String, Any}(
         "q" => String(sub.query_name),
         "a" => _serialize_query_result(sub.args),
@@ -108,7 +195,7 @@ function _dedup_key(sub::QuerySubscription, fdef::FunctionDef)::String
     ))))
 end
 
-const _RESERVED_CTRL_KWARGS = Set{Symbol}([:auth, :max_rows_read, :max_writes, :max_retries, :registry])
+const _RESERVED_CTRL_KWARGS = Set{Symbol}([:auth, :max_rows_read, :max_writes, :max_retries, :max_row_bytes, :registry, :broker])
 
 function _lookup_function_by_name(reg::FunctionRegistry, kind::Symbol, raw_name::AbstractString)::FunctionDef
     dict = kind === :query ? reg.queries : (kind === :mutation ? reg.mutations : reg.actions)
@@ -138,12 +225,49 @@ function _extract_whitelisted_kwargs(fdef::FunctionDef, raw_kwargs)::Dict{Symbol
     return out
 end
 
+function _coerce_call_args(arg_types::Vector{Type}, raw_args)::Vector{Any}
+    raw_args isa AbstractVector || throw(RecallError(:invalid_args, "args must be a JSON array"; status = 400))
+    out = Vector{Any}(undef, length(raw_args))
+    for i in eachindex(raw_args)
+        T = i <= length(arg_types) ? arg_types[i] : Any
+        out[i] = T === Any ? raw_args[i] : lift_value(T, raw_args[i])
+    end
+    return out
+end
+
+function _coerce_call_args(fdef::FunctionDef, raw_args)::Vector{Any}
+    raw_args isa AbstractVector || throw(RecallError(:invalid_args, "args must be a JSON array"; status = 400))
+    n = length(raw_args)
+    if n < fdef.min_pos_args || n > fdef.max_pos_args
+        expected = if fdef.min_pos_args == fdef.max_pos_args
+            "$(fdef.min_pos_args)"
+        elseif fdef.max_pos_args == typemax(Int)
+            "at least $(fdef.min_pos_args)"
+        else
+            "$(fdef.min_pos_args)..$(fdef.max_pos_args)"
+        end
+        throw(RecallError(:invalid_args, "Function `$(fdef.name)` expects $expected positional argument(s), got $n"; status = 400))
+    end
+    return _coerce_call_args(fdef.arg_types, raw_args)
+end
+
+function _coerce_call_kwargs(kw_names::Vector{Symbol}, kw_types::Vector{Type}, raw_kw::Dict{Symbol, Any})::Dict{Symbol, Any}
+    tmap = Dict{Symbol, Type}(kw_names[i] => kw_types[i] for i in eachindex(kw_names))
+    out = Dict{Symbol, Any}()
+    for (k, v) in raw_kw
+        T = Base.get(tmap, k, Any)
+        out[k] = T === Any ? v : lift_value(T, v)
+    end
+    return out
+end
+
 """
-    handle_sync_message!(broker, client_id, msg; auth) -> Union{Nothing, Dict{String, Any}}
+    handle_sync_message!(broker, client_id, msg; auth) -> Dict{String, Any}
 
 Process a single Convex-grammar WebSocket client frame:
 - `ModifyQuerySet`: add/remove active subscriptions and emit initial `Transition`
 - `Mutation`: execute OCC mutation, emit `MutationResponse`, and push coalesced `Transition`s
+- `Ping`: emit `Pong` heartbeat
 """
 function handle_sync_message!(
     broker::SyncBroker,
@@ -152,11 +276,28 @@ function handle_sync_message!(
     auth::Union{Nothing, AuthContext} = nothing,
     dev_mode::Bool = false,
     max_subs_per_client::Int = 64,
+    max_row_bytes::Int = 32 * 1024,
 )::Dict{String, Any}
     mtype = String(Base.get(msg, "type", ""))
     cid = String(client_id)
 
-    if mtype == "ModifyQuerySet"
+    if is_auth_expired(auth)
+        lock(broker.lock) do
+            haskey(broker.subs, cid) && empty!(broker.subs[cid])
+            broker.client_auth[cid] = nothing
+        end
+        return Dict{String, Any}("type" => "ReauthRequired", "reason" => "token_expired")
+    end
+
+    lock(broker.lock) do
+        if haskey(broker.subs, cid) && auth !== nothing
+            broker.client_auth[cid] = auth
+        end
+    end
+
+    if mtype == "Ping"
+        return Dict{String, Any}("type" => "Pong", "ts" => backend_version(broker.backend))
+    elseif mtype == "ModifyQuerySet"
         mods = Base.get(msg, "modifications", Any[])
         if !(mods isa AbstractVector) || length(mods) > 32
             return Dict{String, Any}("type" => "Error", "errorCode" => "too_many_modifications", "errorMessage" => "ModifyQuerySet modifications must be an array of at most 32 items")
@@ -178,7 +319,8 @@ function handle_sync_message!(
                 raw_kwargs = Base.get(m, "kwargs", Dict{String, Any}())
                 try
                     fdef = _lookup_function_by_name(broker.registry, :query, raw_qname)
-                    coerced_args = _coerce_call_args(fdef.arg_types, raw_args)
+                    fdef.auth === :internal && throw(RecallError(:forbidden, "Internal query `$(fdef.name)` cannot be subscribed externally"; status = 403))
+                    coerced_args = _coerce_call_args(fdef, raw_args)
                     coerced_kw = _extract_whitelisted_kwargs(fdef, raw_kwargs)
                     cur_count = lock(broker.lock) do
                         csubs = Base.get(broker.subs, cid, nothing)
@@ -217,9 +359,10 @@ function handle_sync_message!(
         raw_kwargs = Base.get(msg, "kwargs", Dict{String, Any}())
         try
             fdef = _lookup_function_by_name(broker.registry, :mutation, raw_mname)
-            coerced_args = _coerce_call_args(fdef.arg_types, raw_args)
+            fdef.auth === :internal && throw(RecallError(:forbidden, "Internal mutation `$(fdef.name)` cannot be invoked externally"; status = 403))
+            coerced_args = _coerce_call_args(fdef, raw_args)
             coerced_kw = _extract_whitelisted_kwargs(fdef, raw_kwargs)
-            mr = run_mutation(broker.backend, broker.schema, fdef, coerced_args...; auth = auth, coerced_kw...)
+            mr = run_mutation(broker.backend, broker.schema, fdef, coerced_args...; auth = auth, max_row_bytes = max_row_bytes, coerced_kw...)
             try
                 broadcast_changes!(broker, mr.changes, mr.commit_ver)
             catch
@@ -250,12 +393,13 @@ end
 """
     broadcast_changes!(broker, changes, commit_ver)
 
-Re-evaluate ONLY subscriptions whose `read_set` overlaps `changes` (pre∪post),
-deduplicating identical queries across sockets so N viewers execute ONCE!
+Re-evaluate ONLY subscriptions whose `read_set` overlaps `changes` (pre∪post) under a
+single consistent backend snapshot, deduplicating identical queries across sockets so
+N viewers execute ONCE!
 """
 function broadcast_changes!(broker::SyncBroker, changes::Vector{ChangeRecord}, commit_ver::Int64)::Int
     isempty(changes) && return 0
-    # Snapshot affected subscriptions
+    # Snapshot affected subscriptions (copying immutable query inputs under lock)
     affected = QuerySubscription[]
     lock(broker.lock) do
         for (_, csubs) in broker.subs
@@ -268,19 +412,22 @@ function broadcast_changes!(broker::SyncBroker, changes::Vector{ChangeRecord}, c
     end
     isempty(affected) && return 0
 
-    # Deduplicate by (query, args, auth_partition)
+    # Deduplicate and evaluate ALL unique affected queries under ONE consistent snapshot
     eval_cache = Dict{String, Any}()
-    per_client = Dict{String, Vector{Dict{String, Any}}}()
-    for sub in affected
-        fdef = try
-            get_function_def(broker.registry, :query, sub.query_name)
-        catch
-            continue
-        end
-        dkey = _dedup_key(sub, fdef)
-        cached = Base.get(eval_cache, dkey, nothing)
-        if cached === nothing
-            cached = try
+    sub_fdefs = Dict{String, FunctionDef}()
+    snap_ver = Int64(commit_ver)
+    backend_with_snapshot(broker.backend) do sver
+        snap_ver = max(snap_ver, sver)
+        for sub in affected
+            fdef = try
+                get_function_def(broker.registry, :query, sub.query_name)
+            catch
+                continue
+            end
+            dkey = _dedup_key(sub, fdef)
+            sub_fdefs[sub.client_id * "\0" * sub.sub_id] = fdef
+            haskey(eval_cache, dkey) && continue
+            eval_cache[dkey] = try
                 qr = run_query(broker.backend, broker.schema, fdef, sub.args...; auth = sub.auth, sub.kwargs...)
                 wire_val = _serialize_query_result(qr.result)
                 val_hash = bytes2hex(SHA.sha256(_canonical_json(wire_val)))
@@ -290,69 +437,111 @@ function broadcast_changes!(broker::SyncBroker, changes::Vector{ChangeRecord}, c
                 err_msg = e isa RecallError ? e.message : "Query re-evaluation failed"
                 (ok = false, err_code = err_code, err_msg = err_msg)
             end
-            eval_cache[dkey] = cached
         end
-        if !cached.ok
-            mods = get!(per_client, sub.client_id) do
-                Dict{String, Any}[]
+    end
+
+    # Atomically commit read_set/last_ver/last_hash updates under broker.lock
+    per_client = Dict{String, Vector{Dict{String, Any}}}()
+    lock(broker.lock) do
+        for sub in affected
+            csubs = Base.get(broker.subs, sub.client_id, nothing)
+            csubs === nothing && continue
+            Base.get(csubs, sub.sub_id, nothing) === sub || continue
+            fdef = Base.get(sub_fdefs, sub.client_id * "\0" * sub.sub_id, nothing)
+            fdef === nothing && continue
+            dkey = _dedup_key(sub, fdef)
+            cached = Base.get(eval_cache, dkey, nothing)
+            cached === nothing && continue
+            if !cached.ok
+                mods = get!(per_client, sub.client_id) do
+                    Dict{String, Any}[]
+                end
+                push!(mods, Dict{String, Any}("type" => "QueryFailed", "queryId" => sub.sub_id, "errorCode" => cached.err_code, "errorMessage" => cached.err_msg))
+                continue
             end
-            push!(mods, Dict{String, Any}("type" => "QueryFailed", "queryId" => sub.sub_id, "errorCode" => cached.err_code, "errorMessage" => cached.err_msg))
-            continue
-        end
-        cached.ver < sub.last_ver && continue
-        sub.read_set = cached.read_set
-        sub.last_ver = max(sub.last_ver, cached.ver)
-        if cached.val_hash != sub.last_hash
-            sub.last_hash = cached.val_hash
-            mods = get!(per_client, sub.client_id) do
-                Dict{String, Any}[]
+            cached.ver < sub.last_ver && continue
+            sub.read_set = cached.read_set
+            sub.last_ver = max(sub.last_ver, cached.ver)
+            if cached.val_hash != sub.last_hash
+                sub.last_hash = cached.val_hash
+                mods = get!(per_client, sub.client_id) do
+                    Dict{String, Any}[]
+                end
+                push!(mods, Dict{String, Any}("type" => "QueryUpdated", "queryId" => sub.sub_id, "value" => cached.wire_val))
             end
-            push!(mods, Dict{String, Any}("type" => "QueryUpdated", "queryId" => sub.sub_id, "value" => cached.wire_val))
         end
     end
 
     pushed = 0
+    end_ver = max(commit_ver, snap_ver)
     for (cid, mods) in per_client
         sender, slock = lock(broker.lock) do
             (Base.get(broker.senders, cid, nothing), Base.get(broker.send_locks, cid, nothing))
         end
-        if sender !== nothing
-            frame = JSON.json(Dict{String, Any}(
-                "type" => "Transition",
-                "endVersion" => commit_ver,
-                "modifications" => mods,
-            ))
-            try
-                if slock !== nothing
-                    lock(slock) do
-                        sender(frame)
+        sender === nothing && continue
+        frame = JSON.json(Dict{String, Any}(
+            "type" => "Transition",
+            "endVersion" => end_ver,
+            "modifications" => mods,
+        ))
+        try
+            if slock !== nothing
+                lock(slock) do
+                    prev_v = lock(broker.lock) do
+                        Base.get(broker.last_pushed_ver, cid, Int64(-1))
                     end
-                else
-                    sender(frame)
+                    if end_ver >= prev_v
+                        sender(frame)
+                        lock(broker.lock) do
+                            haskey(broker.last_pushed_ver, cid) && (broker.last_pushed_ver[cid] = end_ver)
+                        end
+                        pushed += 1
+                    end
                 end
+            else
+                sender(frame)
                 pushed += 1
-            catch
             end
+        catch
         end
     end
     return pushed
 end
 
-function _coerce_call_args(arg_types::Vector{Type}, raw_args)::Vector{Any}
-    out = Vector{Any}(undef, length(raw_args))
-    for i in eachindex(raw_args)
-        T = i <= length(arg_types) ? arg_types[i] : Any
-        out[i] = T === Any ? raw_args[i] : lift_value(T, raw_args[i])
-    end
-    return out
-end
+"""
+    schedule_broadcast!(broker, changes, commit_ver; coalesce_ms = 0)
 
-function _coerce_call_kwargs(kw_names::Vector{Symbol}, kw_types::Vector{Type}, raw_kw::Dict{Symbol, Any})::Dict{Symbol, Any}
-    tmap = Dict{Symbol, Type}(kw_names[i] => kw_types[i] for i in eachindex(kw_names))
-    out = Dict{Symbol, Any}()
-    for (k, v) in raw_kw
-        T = Base.get(tmap, k, Any)
-        out[k] = T === Any ? v : lift_value(T, v)
+Coalesce bursts of rapid changes over `coalesce_ms` milliseconds into one
+batched `broadcast_changes!` pass (or execute synchronously when `coalesce_ms <= 0`).
+"""
+function schedule_broadcast!(
+    broker::SyncBroker,
+    changes::Vector{ChangeRecord},
+    commit_ver::Int64;
+    coalesce_ms::Int = 0,
+)::Int
+    isempty(changes) && return 0
+    if coalesce_ms <= 0
+        return broadcast_changes!(broker, changes, commit_ver)
     end
-    return out
+    lock(broker.coalesce_lock) do
+        append!(broker.pending_coalesce_changes, changes)
+        broker.pending_coalesce_ver = max(broker.pending_coalesce_ver, commit_ver)
+        if broker.coalesce_timer === nothing
+            broker.coalesce_timer = Timer(coalesce_ms / 1000.0) do _t
+                batch_changes, batch_ver = lock(broker.coalesce_lock) do
+                    c = copy(broker.pending_coalesce_changes)
+                    v = broker.pending_coalesce_ver
+                    empty!(broker.pending_coalesce_changes)
+                    broker.coalesce_timer = nothing
+                    (c, v)
+                end
+                try
+                    broadcast_changes!(broker, batch_changes, batch_ver)
+                catch
+                end
+            end
+        end
+    end
+    return 0
 end

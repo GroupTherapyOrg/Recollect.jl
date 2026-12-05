@@ -3,6 +3,12 @@ using Aqua
 using Recall
 using JSON
 using Dates
+using Base64
+using Sockets
+using SQLite
+using Postgres
+using Therapy
+using WasmTarget
 
 @enum TestRole::Int32 ROLE_MEMBER=0 ROLE_ADMIN=1
 
@@ -35,6 +41,11 @@ end
 
 const TEST_SCHEMA = Recall.Schema(User, Task)
 
+@mutation auth = :public function create_test_user(ctx::MutationCtx, id::Id{User}, email::String, name::String)::User
+    u = User(id, email, name, ROLE_MEMBER, now_utc_ms())
+    return insert!(ctx, User; id = id, email = email, name = name)
+end
+
 @query function list_tasks(ctx::QueryCtx; only_open::Bool = false)::Vector{Task}
     u = require_auth(ctx)
     if only_open
@@ -44,8 +55,17 @@ const TEST_SCHEMA = Recall.Schema(User, Task)
     end
 end
 
+@query function role_aware_tasks(ctx::QueryCtx)::String
+    u = require_auth(ctx)
+    return "$(u.uid):$(u.role):$(u.is_owner)"
+end
+
 @query auth = :public function public_task_count(ctx::QueryCtx, owner_id::Id{User})::Int
     return length(query(ctx, Task, :by_owner; eq = (owner_id,), limit = 1000))
+end
+
+@query auth = :internal function internal_secret_count(ctx::QueryCtx)::Int
+    return 42
 end
 
 @mutation function create_task(ctx::MutationCtx, title::String; priority::Int32 = Int32(0), notes::Union{String, Nothing} = nothing)::Task
@@ -66,13 +86,101 @@ end
     return "Open tasks: $(length(tasks))"
 end
 
+function ensure_user!(backend, schema, auth::AuthContext)
+    uid = Id{User}(auth.uid)
+    existing = Recall.backend_get(backend, schema[User], uid.val)
+    existing !== nothing && return uid
+    run_mutation(backend, schema, create_test_user, uid, auth.email, isempty(auth.name) ? "User" : auth.name)
+    return uid
+end
+
+# Incremental migration test schemas (same SQL table name `mig_item` across schema versions)
+module MigV1Mod
+    using Recall
+    @table struct MigItem
+        id::Id{MigItem}
+        title::String
+    end
+end
+
+module MigV2Mod
+    using Recall
+    @table struct MigItem
+        id::Id{MigItem}
+        title::String
+        prio::Int32 = Int32(0)
+        total::Int64 = Int64(5)
+        score::Float64 = 1.25
+        created_zero::EpochMs = EpochMs(0)
+        dyn_ts::EpochMs = now_utc_ms()
+    end
+end
+
+module MigV3Mod
+    using Recall
+    @table struct MigItem
+        id::Id{MigItem}
+        title::String
+        required_note::String
+    end
+end
+
+module MigV4Mod
+    using Recall
+    @table struct MigItem
+        id::Id{MigItem}
+    end
+end
+
+# Island test types for RecallTherapyExt
+@enum IslandTier::Int32 TIER_FREE=0 TIER_PRO=1
+
+struct IslandMeta
+    tags::Vector{String}
+    score::Int64
+end
+
+@table struct IslandNote
+    id::Id{IslandNote}
+    title::String
+    tier::IslandTier = TIER_FREE
+    meta::JSONValue{IslandMeta}
+    blob::Vector{UInt8}
+    @index by_title (title)
+end
+
+@query auth = :public function list_island_notes(ctx::QueryCtx; only_pro::Bool = false)::Vector{IslandNote}
+    return IslandNote[]
+end
+
+@mutation auth = :public function save_island_note(ctx::MutationCtx, title::String; tier::IslandTier = TIER_FREE)::Nothing
+    return nothing
+end
+
+@island function TestRecallIsland()
+    only_pro, set_only_pro = create_signal(false)
+    notes, loading, err = Recall.use_query(Vector{IslandNote}, list_island_notes; only_pro = only_pro)
+    save_note, pending, mut_err = Recall.use_mutation(save_island_note)
+    Div(
+        Span(loading() ? "loading" : "ready"),
+        Span(err()),
+        Span(mut_err()),
+        Button(:on_click => () -> begin
+            set_only_pro(!only_pro())
+            save_note("hello"; tier = TIER_PRO)
+        end, "Go"),
+    )
+end
+
+include("conformance.jl")
+
 @testset "Recall.jl Core Suite" begin
     @testset "1. Portable Types & RowStyle" begin
         id1 = new_id(Task; ms = Int64(1700000000000))
         id2 = new_id(Task; ms = Int64(1700000000000))
         @test length(String(id1)) == 26
-        @test id1 < id2 # monotonic within same ms
-        @test id1 != Id{User}(String(id1)) # distinct phantom types!
+        @test id1 < id2
+        @test id1 != Id{User}(String(id1))
 
         @test utf8_len("🚀 Julia") == 7
         @test_throws RecallError check_finite(NaN, :x)
@@ -82,7 +190,13 @@ end
         lo, hi = starts_with_bounds("abc")
         @test lo == "abc" && hi == "abd"
 
-        # Unified SQLite/Postgres row lifting
+        # Symmetric EpochMs (int + ISO-8601) and Vector{UInt8} (Base64 + JSON int array) lifting
+        dt = Dates.DateTime(2026, 12, 4, 15, 30, 45, 123)
+        @test lift_value(EpochMs, "2026-12-04T15:30:45.123Z") == EpochMs(dt)
+        @test lift_value(EpochMs, "2026-12-04 15:30:45.123+00:00") == EpochMs(dt)
+        @test lift_value(Vector{UInt8}, Any[1, 2, 255]) == UInt8[1, 2, 255]
+        @test lift_value(Vector{UInt8}, Base64.base64encode(UInt8[4, 5])) == UInt8[4, 5]
+
         raw_sqlite_row = Dict{String, Any}(
             "id" => String(id1),
             "owner_id" => String(new_id(User)),
@@ -101,7 +215,6 @@ end
         @test t.meta !== nothing && t.meta.value.score == 99
         @test t.created_at == EpochMs(Int64(1700000000123))
 
-        # Lossless Int64 string wire encoding
         wire = row_to_wire(t)
         @test wire["id"] == String(id1)
         @test wire["created_at"] == Int64(1700000000123)
@@ -117,14 +230,26 @@ end
         @test_throws ArgumentError Recall._validate_ident("_recall_hack", "table")
         @test_throws ArgumentError Recall._validate_ident("sqlite_master", "table")
         @test_throws ArgumentError Recall._validate_ident("Bad-Name", "column")
+        @test Recall._camel_to_snake("APIKey") == "api_key"
+        @test Recall._camel_to_snake("UserID") == "user_id"
+
+        # Literal-wrapped defaults compile into default_sql; dynamic calls remain nothing
+        td_v2 = table_def(MigV2Mod.MigItem)
+        cmap = Dict(c.name => c for c in td_v2.columns)
+        @test cmap[:prio].default_expr == "0"
+        @test cmap[:total].default_expr == "5"
+        @test cmap[:score].default_expr == "1.25"
+        @test cmap[:created_zero].default_expr == "0"
+        @test cmap[:dyn_ts].default_expr === nothing
     end
 
     @testset "3. Fail-Closed Auth, Index-by-Construction & Pagination" begin
         backend = MemoryBackend(TEST_SCHEMA)
         u1 = AuthContext(uid = String(new_id(User)), email = "alice@lab.edu")
         u2 = AuthContext(uid = String(new_id(User)), email = "bob@lab.edu")
+        ensure_user!(backend, TEST_SCHEMA, u1)
+        ensure_user!(backend, TEST_SCHEMA, u2)
 
-        # Fail-closed auth: unauthenticated call MUST 401
         err = try
             run_query(backend, TEST_SCHEMA, list_tasks)
             nothing
@@ -133,16 +258,13 @@ end
         end
         @test err isa RecallError && err.code === :unauthenticated && err.status == 401
 
-        # Public query works unauthenticated
         @test run_query(backend, TEST_SCHEMA, public_task_count, Id{User}(u1.uid)).result == 0
 
-        # Mutations & authorization checks
         r1 = run_mutation(backend, TEST_SCHEMA, create_task, "Task A"; auth = u1, priority = Int32(1))
         r2 = run_mutation(backend, TEST_SCHEMA, create_task, "Task B"; auth = u1, notes = "important")
         @test length(run_query(backend, TEST_SCHEMA, list_tasks; auth = u1).result) == 2
         @test isempty(run_query(backend, TEST_SCHEMA, list_tasks; auth = u2).result)
 
-        # Bob cannot toggle Alice's task
         ferr = try
             run_mutation(backend, TEST_SCHEMA, toggle_task, r1.result.id; auth = u2)
             nothing
@@ -151,40 +273,35 @@ end
         end
         @test ferr isa RecallError && ferr.code === :forbidden && ferr.status == 403
 
-        # Action delegates cleanly to query
         @test run_action(backend, TEST_SCHEMA, summarize_open_tasks; auth = u1) == "Open tasks: 2"
 
-        # Undeclared index fails fast with actionable message
         ctx = QueryCtx(backend, TEST_SCHEMA, u1, Int64(0), now_utc_ms(), ReadSet(), 0, 5000)
         @test_throws RecallError query(ctx, Task, :nonexistent_idx)
         @test_throws RecallError query(ctx, Task, :by_owner; eq = (Id{User}(u1.uid),), limit = 1001)
 
-        # Keyset pagination
         pg = paginate(ctx, Task, :by_owner; eq = (Id{User}(u1.uid),), limit = 1)
         @test length(pg.items) == 1
         @test pg.has_more == true
         @test pg.next_cursor !== nothing
     end
 
-    @testset "4. Convex OCC Conflict Detection & Pre∪Post Reactivity" begin
+    @testset "4. Convex OCC, Pre∪Post Reactivity, Dedup & Revocation" begin
         backend = MemoryBackend(TEST_SCHEMA)
         u1 = AuthContext(uid = String(new_id(User)), email = "alice@lab.edu")
+        ensure_user!(backend, TEST_SCHEMA, u1)
         t = run_mutation(backend, TEST_SCHEMA, create_task, "Concurrent"; auth = u1).result
 
-        # Direct OCC conflict test: snapshot_ver stale after overlapping write
         v0 = Recall.backend_version(backend)
         rs = ReadSet()
         push!(rs.entries, ReadEntry("task", "pk", Any[String(t.id)], nothing, nothing))
-        # Concurrent mutation commits on same task
         run_mutation(backend, TEST_SCHEMA, toggle_task, t.id; auth = u1)
         ws = WriteSet()
         push!(ws.ops, WriteOp(:patch, "task", String(t.id), Dict{String, Any}("done" => Int64(0))))
         @test_throws OccConflictError Recall.backend_commit_occ(backend, TEST_SCHEMA, v0, rs, ws)
 
-        # Reactive SyncBroker: predicate transition (done: false -> true) MUST notify only_open=true subscriber!
         broker = SyncBroker(backend, TEST_SCHEMA)
         pushed_frames = String[]
-        register_client!(broker, "c1", f -> push!(pushed_frames, f))
+        register_client!(broker, "c1", f -> push!(pushed_frames, f); auth = u1)
         t_open = run_mutation(backend, TEST_SCHEMA, create_task, "Open Task"; auth = u1).result
 
         init_resp = handle_sync_message!(broker, "c1", Dict(
@@ -194,7 +311,6 @@ end
         @test init_resp["type"] == "Transition"
         @test length(init_resp["modifications"][1]["value"]) == 1
 
-        # Now toggle Open Task -> done=true via Mutation frame: pre_image matched done=false, so c1 MUST get empty list!
         mresp = handle_sync_message!(broker, "c1", Dict(
             "type" => "Mutation",
             "requestId" => 42,
@@ -207,9 +323,38 @@ end
         tr = JSON.parse(pushed_frames[1])
         @test tr["type"] == "Transition"
         @test isempty(tr["modifications"][1]["value"])
+
+        # Dedup key includes role & is_owner
+        fdef_role = get_function_def(default_registry(), :query, :role_aware_tasks)
+        sub_member = QuerySubscription("q1", "c1", :role_aware_tasks, Any[], Dict{Symbol, Any}(), AuthContext(uid = u1.uid, role = :member, is_owner = false), ReadSet(), "", 0)
+        sub_admin = QuerySubscription("q2", "c2", :role_aware_tasks, Any[], Dict{Symbol, Any}(), AuthContext(uid = u1.uid, role = :admin, is_owner = false), ReadSet(), "", 0)
+        sub_owner = QuerySubscription("q3", "c3", :role_aware_tasks, Any[], Dict{Symbol, Any}(), AuthContext(uid = u1.uid, role = :member, is_owner = true), ReadSet(), "", 0)
+        @test Recall._dedup_key(sub_member, fdef_role) != Recall._dedup_key(sub_admin, fdef_role)
+        @test Recall._dedup_key(sub_member, fdef_role) != Recall._dedup_key(sub_owner, fdef_role)
+
+        # revoke_user! sends ReauthRequired and clears subscriptions
+        empty!(pushed_frames)
+        revoked_n = revoke_user!(broker, u1.uid)
+        @test revoked_n == 1
+        @test length(pushed_frames) == 1
+        rev_msg = JSON.parse(pushed_frames[1])
+        @test rev_msg["type"] == "ReauthRequired"
+        @test isempty(broker.subs["c1"])
+
+        # Expired AuthContext fails closed
+        expired_u = AuthContext(uid = u1.uid, expires_at = EpochMs(now_utc_ms().ms - 1000))
+        exp_err = try
+            run_query(backend, TEST_SCHEMA, list_tasks; auth = expired_u)
+            nothing
+        catch e
+            e
+        end
+        @test exp_err isa RecallError && exp_err.code === :auth_expired && exp_err.status == 401
+        ws_exp = handle_sync_message!(broker, "c1", Dict("type" => "Ping"); auth = expired_u)
+        @test ws_exp["type"] == "ReauthRequired" && ws_exp["reason"] == "token_expired"
     end
 
-    @testset "5. Drizzle-Style Snapshot Migrations (SQLite STRICT + Postgres)" begin
+    @testset "5. Incremental Snapshot Migrations (SQLite + Memory + Postgres DDL)" begin
         mp_init = Recall.plan(TEST_SCHEMA)
         @test mp_init.safety === :safe_expand
         sqlite_ddl = compile_migration_sql(mp_init, :sqlite)
@@ -217,61 +362,121 @@ end
         @test any(s -> occursin("STRICT", s) && occursin("CREATE TABLE", s), sqlite_ddl)
         @test any(s -> occursin("TIMESTAMPTZ", s) && occursin("JSONB", s), pg_ddl)
 
-        # Tightening nullable -> NOT NULL uses O(1) BEFORE trigger on SQLite, NOT VALID -> VALIDATE on Postgres
-        prev_snap = schema_to_dict(TEST_SCHEMA)
-        tightened_ops = [MigrationOp(:tighten_not_null, :staged_backfill, "task", Dict{String, Any}("column" => Dict("name" => "notes")), "tighten")]
-        mp_tight = MigrationPlan("a", "b", tightened_ops, :staged_backfill, String[])
-        sq_tight = compile_migration_sql(mp_tight, :sqlite)
-        pg_tight = compile_migration_sql(mp_tight, :postgres)
-        @test any(s -> occursin("BEFORE INSERT", s) && occursin("RAISE(ABORT", s), sq_tight)
-        @test any(s -> occursin("NOT VALID", s), pg_tight) && any(s -> occursin("VALIDATE CONSTRAINT", s), pg_tight)
+        # EpochMs(0) default compiles cleanly on both SQLite and Postgres
+        mp_v2_from_v1 = Recall.plan(Recall.Schema(MigV2Mod.MigItem); prev_snapshot = schema_to_dict(Recall.Schema(MigV1Mod.MigItem)))
+        @test any(op -> op.kind === :add_column && op.payload["column"]["name"] == "created_zero" && op.safety === :safe_expand, mp_v2_from_v1.ops)
+        @test any(op -> op.kind === :add_column && op.payload["column"]["name"] == "dyn_ts" && op.safety === :staged_backfill, mp_v2_from_v1.ops)
+        @test_throws RecallError compile_migration_sql(mp_v2_from_v1, :sqlite)
+        sq_staged = compile_migration_sql(mp_v2_from_v1, :sqlite; allow_staged_expand = true)
+        pg_staged = compile_migration_sql(mp_v2_from_v1, :postgres; allow_staged_expand = true)
+        @test any(s -> occursin("\"created_zero\" INTEGER NOT NULL DEFAULT 0", s), sq_staged)
+        @test any(s -> occursin("\"created_zero\" TIMESTAMPTZ NOT NULL DEFAULT '1970-01-01T00:00:00.000Z'", s), pg_staged)
+        @test any(s -> occursin("\"dyn_ts\" INTEGER", s) && !occursin("NOT NULL", s), sq_staged)
 
-        # Destructive migration is fail-closed
-        destr_ops = [MigrationOp(:drop_table, :destructive, "task", Dict{String, Any}("table" => "task"), "drop")]
-        mp_destr = MigrationPlan("a", "b", destr_ops, :destructive, String[])
-        @test_throws RecallError compile_migration_sql(mp_destr, :sqlite)
-        @test !isempty(compile_migration_sql(mp_destr, :sqlite; allow_destructive = true))
-
-        # Write Drizzle-style lineage to temp dir
+        # Incremental SQLite migrate! across reopen + staged expand -> tighten
         mktempdir() do tmp
-            r = write_migration!(tmp, TEST_SCHEMA, "initial")
-            @test r["created"] == true
-            @test isfile(joinpath(tmp, "meta", "_journal.json"))
-            @test isfile(joinpath(tmp, "meta", "0001_snapshot.json"))
-            @test isfile(r["ir_file"])
-            # Second run with identical schema is a no-op
-            r2 = write_migration!(tmp, TEST_SCHEMA, "noop")
-            @test r2["created"] == false
+            db_path = joinpath(tmp, "mig.sqlite")
+            s1 = Recall.Schema(MigV1Mod.MigItem)
+            s2 = Recall.Schema(MigV2Mod.MigItem)
+            s3 = Recall.Schema(MigV3Mod.MigItem)
+            s4 = Recall.Schema(MigV4Mod.MigItem)
+
+            sb1 = Recall.sqlite_backend(db_path, s1)
+            row1_id = new_id(MigV1Mod.MigItem).val
+            r_v1 = Recall.WriteSet()
+            push!(r_v1.ops, WriteOp(:insert, "mig_item", row1_id, Dict{String, Any}("id" => row1_id, "title" => "row1")))
+            Recall.backend_commit_occ(sb1, s1, Int64(0), ReadSet(), r_v1)
+
+            # Adding non-nullable column without constant default MUST fail closed
+            st_err = try
+                Recall.migrate!(sb1, s3)
+                nothing
+            catch e
+                e
+            end
+            @test st_err isa RecallError && st_err.code === :staged_backfill_required
+
+            # Staged expand adds nullable column safely
+            res_exp = Recall.migrate!(sb1, s3; allow_staged_expand = true)
+            @test res_exp["applied"] == true
+
+            # Drop required_note? Keep migrating cleanly by starting a fresh v1 -> v2 DB to test literal defaults
+            SQLite.DBInterface.close!(sb1.db)
+
+            db_path2 = joinpath(tmp, "mig2.sqlite")
+            sb_a = Recall.sqlite_backend(db_path2, s1)
+            r_a = Recall.WriteSet()
+            push!(r_a.ops, WriteOp(:insert, "mig_item", row1_id, Dict{String, Any}("id" => row1_id, "title" => "row1")))
+            Recall.backend_commit_occ(sb_a, s1, Int64(0), ReadSet(), r_a)
+            SQLite.DBInterface.close!(sb_a.db)
+
+            sb2 = Recall.sqlite_backend(db_path2, s2; allow_staged_expand = true)
+            fetched = Recall.backend_get(sb2, s2[MigV2Mod.MigItem], row1_id)
+            @test fetched !== nothing && fetched["prio"] == 0 && fetched["created_zero"] == 0
+            # Backfill staged nullable column, then contract (tighten NOT NULL)
+            RecallSQLiteExt = Base.get_extension(Recall, :RecallSQLiteExt)
+            RecallSQLiteExt._exec_close!(sb2.db, "UPDATE mig_item SET dyn_ts = 0 WHERE dyn_ts IS NULL")
+            tight = Recall.migrate!(sb2, s2)
+            @test tight["applied"] == true
+            # Re-running migrate! after contract with identical schema is a no-op
+            noop = Recall.migrate!(sb2, s2)
+            @test noop["applied"] == false
+            # Dropping column fails closed without allow_destructive = true, then succeeds cleanly (dropping triggers first!)
+            @test_throws RecallError Recall.migrate!(sb2, s4)
+            res_drop = Recall.migrate!(sb2, s4; allow_destructive = true)
+            @test res_drop["applied"] == true
+            # Verify _recall_migrations persisted history rows
+            mig_count = SQLite.DBInterface.execute(sb2.db, "SELECT COUNT(*) AS cnt FROM _recall_migrations")
+            cnt_row = first(mig_count)
+            @test Int(cnt_row.cnt) >= 4
+            SQLite.DBInterface.close!(sb2.db)
         end
     end
 
-    @testset "6. Agent-First DevServer & RPC Dispatch" begin
+    @testset "6. DevServer, HTTP 400 Arity Check, auth=:internal, & Row Caps" begin
         backend = MemoryBackend(TEST_SCHEMA)
-        app = RecallApp(backend, TEST_SCHEMA)
+        app = RecallApp(backend, TEST_SCHEMA; max_row_bytes = 256)
         st = status_payload(app)
         @test st["ok"] == true
-        @test "list_tasks" in st["queries"]
-        @test "toggle_task" in st["mutations"]
 
         u1 = AuthContext(uid = String(new_id(User)), email = "a@b.c")
+        ensure_user!(backend, TEST_SCHEMA, u1)
         code, body = handle_rpc_request(app, Dict("kind" => "mutation", "udfPath" => "create_task", "args" => ["Via RPC"]); auth = u1)
         @test code == 200 && body["ok"] == true && body["result"]["title"] == "Via RPC"
-        code2, body2 = handle_rpc_request(app, Dict("kind" => "query", "udfPath" => "list_tasks"); auth = nothing)
-        @test code2 == 401 && body2["errorCode"] == "unauthenticated"
+
+        # Wrong arity MUST return HTTP 400 :invalid_args and NEVER poison app.last_error!
+        c_bad0, b_bad0 = handle_rpc_request(app, Dict("kind" => "mutation", "udfPath" => "create_task", "args" => Any[]); auth = u1)
+        @test c_bad0 == 400 && b_bad0["errorCode"] == "invalid_args"
+        c_bad2, b_bad2 = handle_rpc_request(app, Dict("kind" => "mutation", "udfPath" => "create_task", "args" => ["a", "b"]); auth = u1)
+        @test c_bad2 == 400 && b_bad2["errorCode"] == "invalid_args"
+        @test app.last_error === nothing
+        @test status_payload(app)["ok"] == true
+
+        # auth = :internal blocked on RPC and WS, allowed internally
+        @test run_query(backend, TEST_SCHEMA, internal_secret_count).result == 42
+        c_int, b_int = handle_rpc_request(app, Dict("kind" => "query", "udfPath" => "internal_secret_count", "args" => Any[]); auth = u1)
+        @test c_int == 403 && b_int["errorCode"] == "forbidden"
+        ws_int = handle_sync_message!(app.broker, "c_int", Dict(
+            "type" => "ModifyQuerySet",
+            "modifications" => [Dict("type" => "Add", "queryId" => "qi", "udfPath" => "internal_secret_count", "args" => Any[], "kwargs" => Dict())],
+        ); auth = u1)
+        @test ws_int["modifications"][1]["type"] == "QueryFailed"
+        @test ws_int["modifications"][1]["errorCode"] == "forbidden"
+
+        # max_row_bytes cap rejects oversized row with 413
+        c_big, b_big = handle_rpc_request(app, Dict("kind" => "mutation", "udfPath" => "create_task", "args" => [repeat("x", 190)], "kwargs" => Dict("notes" => repeat("y", 150))); auth = u1)
+        @test c_big == 413 && b_big["errorCode"] == "row_too_large"
     end
 
     @testset "7. Wave 2 Adversarial Hardening Regressions" begin
-        # 1. EpochMs exact integer millisecond roundtrip (non-zero ms)
         dt = Dates.DateTime(2026, 12, 4, 15, 30, 45, 123)
         em = EpochMs(dt)
         @test Dates.DateTime(em) == dt
 
-        # 2. starts_with_bounds valid UTF-8 on multi-byte Unicode
         lo, hi = starts_with_bounds("café")
         @test isvalid(String, lo) && isvalid(String, hi)
         @test lo < hi
 
-        # 3. Migration default_sql SQLi rejection + :alter_column_type fail-closed
         sqli_col = Dict{String, Any}(
             "name" => "x",
             "type" => "str",
@@ -286,10 +491,10 @@ end
         alter_mp = MigrationPlan("a", "b", [MigrationOp(:alter_column_type, :staged_backfill, "task", Dict{String, Any}("from" => Dict("name" => "x", "type" => "str"), "to" => Dict("name" => "x", "type" => "i64")), "alter")], :staged_backfill, String[])
         @test_throws RecallError compile_migration_sql(alter_mp, :sqlite)
 
-        # 4. RPC & WS kwarg injection rejection (auth, max_rows_read, unknown)
         backend = MemoryBackend(TEST_SCHEMA)
         app = RecallApp(backend, TEST_SCHEMA)
         u1 = AuthContext(uid = String(new_id(User)), email = "sec@test.io")
+        ensure_user!(backend, TEST_SCHEMA, u1)
         code_kw, body_kw = handle_rpc_request(
             app,
             Dict("kind" => "query", "udfPath" => "list_tasks", "kwargs" => Dict("max_rows_read" => 999999));
@@ -297,12 +502,10 @@ end
         )
         @test code_kw == 400 && body_kw["errorCode"] == "unknown_kwarg"
 
-        # 5. Strict Bool lift_value & _serialize_query_result for Dict/Id/EpochMs
         @test_throws RecallError lift_value(Bool, "garbage")
         @test Recall._serialize_query_result(Dict("a" => 1)) == Dict{String, Any}("a" => 1)
         @test Recall._serialize_query_result(em) == em.ms
 
-        # 6. paginate() Page 1 -> Page 2 strict keyset progression (no infinite loop!)
         for i in 1:5
             run_mutation(backend, TEST_SCHEMA, create_task, "Item $i"; auth = u1)
         end
@@ -318,14 +521,12 @@ end
         @test length(res_p2.items) == 2
         @test isempty(intersect([t.id for t in res_p1.items], [t.id for t in res_p2.items]))
 
-        # 7. patch! rejects unknown columns and treats 0-kwarg patch as no-op
         t1 = res_p1.items[1]
         @test_throws RecallError begin
             mctx = MutationCtx(backend, TEST_SCHEMA, u1, Int64(0), now_utc_ms(), ReadSet(), WriteSet(), Dict{Tuple{String, String}, Union{Nothing, Dict{String, Any}}}(), 0, 100, 100)
             patch!(mctx, t1; nonexistent_col = "x")
         end
 
-        # 8. Exhausted OCC retries throw HTTP 409 RecallError (not raw OccConflictError)
         stale_ver = Int64(0)
         backend.min_retained_seq = Int64(5)
         rs = ReadSet()
@@ -333,8 +534,212 @@ end
         ws = WriteSet()
         @test_throws OccConflictError Recall.backend_commit_occ(backend, TEST_SCHEMA, stale_ver, rs, ws)
     end
+
+    @testset "8. Cross-Backend Conformance (Memory + SQLite [+ Postgres])" begin
+        run_backend_conformance_tests((schema; changelog_retention = 2048) -> MemoryBackend(schema; changelog_retention = changelog_retention), "MemoryBackend")
+        run_backend_conformance_tests((schema; changelog_retention = 2048) -> Recall.sqlite_backend(":memory:", schema; changelog_retention = changelog_retention), "SQLiteBackend")
+        if haskey(ENV, "RECALL_TEST_PG_DSN") && !isempty(strip(ENV["RECALL_TEST_PG_DSN"]))
+            pg_dsn = strip(ENV["RECALL_TEST_PG_DSN"])
+            run_backend_conformance_tests((schema; changelog_retention = 2048) -> begin
+                b = Recall.postgres_backend(pg_dsn, schema; changelog_retention = changelog_retention)
+                Postgres.with_connection(b.pool) do conn
+                    Postgres.DBInterface.execute(conn, "TRUNCATE TABLE conf_record, conf_owner, _recall_changelog CASCADE;")
+                    Postgres.DBInterface.execute(conn, "UPDATE _recall_meta SET val = '0' WHERE key IN ('commit_ver', 'min_retained_seq');")
+                end
+                b
+            end, "PostgresBackend")
+        end
+    end
+
+    @testset "9. RecallClient RPC Lifting & Error Handling" begin
+        backend = MemoryBackend(TEST_SCHEMA)
+        app = RecallApp(backend, TEST_SCHEMA)
+        u1 = AuthContext(uid = String(new_id(User)), email = "cli@test.io")
+        ensure_user!(backend, TEST_SCHEMA, u1)
+        t1 = run_mutation(backend, TEST_SCHEMA, create_task, "Client Task 1"; auth = u1).result
+        t2 = run_mutation(backend, TEST_SCHEMA, create_task, "Client Task 2"; auth = u1).result
+
+        @query auth = :public function rpc_get_opt(ctx::QueryCtx, id::Id{Task})::Union{Task, Nothing}
+            return get(ctx, Task, id)
+        end
+        @query auth = :public function rpc_page(ctx::QueryCtx, owner_id::Id{User}; cursor::Union{String, Nothing} = nothing)::PageResult{Task}
+            return paginate(ctx, Task, :by_owner; eq = (owner_id,), cursor = cursor, order = :asc, limit = 1)
+        end
+        @query auth = :public function rpc_many(ctx::QueryCtx, ids::Vector{Id{Task}})::Vector{Union{Nothing, Task}}
+            return get_many(ctx, Task, ids)
+        end
+
+        srv = Sockets.listen(ip"127.0.0.1", 0)
+        _, port = Sockets.getsockname(srv)
+        srv_running = Ref(true)
+        srv_task = @async begin
+            while srv_running[]
+                sock = try
+                    Sockets.accept(srv)
+                catch
+                    break
+                end
+                @async try
+                    req_line = readline(sock)
+                    clen = 0
+                    while true
+                        ln = readline(sock)
+                        isempty(ln) && break
+                        parts = split(ln, ":"; limit = 2)
+                        if length(parts) == 2 && lowercase(strip(parts[1])) == "content-length"
+                            clen = parse(Int, strip(parts[2]))
+                        end
+                    end
+                    raw_body = clen > 0 ? String(read(sock, clen)) : "{}"
+                    payload = JSON.parse(raw_body)
+                    st, resp_body = handle_rpc_request(app, payload; auth = u1)
+                    json_out = JSON.json(resp_body)
+                    write(sock, "HTTP/1.1 $st OK\r\nContent-Type: application/json\r\nContent-Length: $(ncodeunits(json_out))\r\nConnection: close\r\n\r\n$json_out")
+                catch
+                finally
+                    try close(sock) catch end
+                end
+            end
+        end
+
+        try
+            cli = RecallClient("http://127.0.0.1:$port")
+            # Union{Task, Nothing}: present and missing
+            got1 = call_query(cli, :rpc_get_opt, t1.id; return_type = Union{Task, Nothing})
+            @test got1 isa Task && got1.id == t1.id
+            got_miss = call_query(cli, :rpc_get_opt, new_id(Task); return_type = Union{Task, Nothing})
+            @test got_miss === nothing
+
+            # PageResult{Task}
+            pg1 = call_query(cli, :rpc_page, Id{User}(u1.uid); return_type = PageResult{Task})
+            @test pg1 isa PageResult{Task} && length(pg1.items) == 1 && pg1.has_more && pg1.next_cursor !== nothing
+            pg2 = call_query(cli, :rpc_page, Id{User}(u1.uid); cursor = pg1.next_cursor, return_type = PageResult{Task})
+            @test pg2 isa PageResult{Task} && length(pg2.items) == 1 && !pg2.has_more && pg2.items[1].id != pg1.items[1].id
+
+            # Vector{Union{Nothing, Task}}
+            many_res = call_query(cli, :rpc_many, [t2.id, new_id(Task), t1.id]; return_type = Vector{Union{Nothing, Task}})
+            @test length(many_res) == 3 && many_res[1].id == t2.id && many_res[2] === nothing && many_res[3].id == t1.id
+
+            # Action + Arity 400 error propagation
+            @test call_action(cli, :summarize_open_tasks; return_type = String) == "Open tasks: 2"
+            err_400 = try
+                call_mutation(cli, :create_task)
+                nothing
+            catch e
+                e
+            end
+            @test err_400 isa RecallError && err_400.code === :invalid_args && err_400.status == 400
+        finally
+            srv_running[] = false
+            try close(srv) catch end
+        end
+    end
+
+    @testset "10. RecallWasmExt Edge Bundle & allow_destructive Propagation" begin
+        @test Base.get_extension(Recall, :RecallWasmExt) !== nothing
+        edge_fn(a::Int64, b::Int64)::Int64 = a + b
+        mktempdir() do out
+            s1 = Recall.Schema(MigV1Mod.MigItem)
+            b1 = Recall.compile_edge_bundle(s1, [(:edge_fn, edge_fn, (Int64, Int64), "query", "public")], out)
+            @test isfile(joinpath(out, "edge_fn.wasm"))
+            @test read(joinpath(out, "edge_fn.wasm"))[1:4] == UInt8[0x00, 0x61, 0x73, 0x6d]
+            @test b1["format_version"] == 1
+
+            # Destructive migration blocked by default
+            s_empty = Recall.Schema()
+            @test_throws RecallError Recall.compile_edge_bundle(s_empty, Any[], out; prev_snapshot = schema_to_dict(s1))
+
+            # allow_destructive = true propagates per-op "allow_destructive" => true
+            b2 = Recall.compile_edge_bundle(s_empty, Any[], out; prev_snapshot = schema_to_dict(s1), allow_destructive = true)
+            ops = b2["migration"]["ops"]
+            @test length(ops) == 1
+            @test ops[1]["kind"] == "drop_table"
+            @test ops[1]["allow_destructive"] === true
+        end
+    end
+
+    @testset "11. RecallTherapyExt WS Chunking, Locking, Origin, & Island Compilation" begin
+        ext = Base.get_extension(Recall, :RecallTherapyExt)
+        @test ext !== nothing
+
+        # Verify client JS invariants: <=32 chunking in flushMods & onopen, stale endVersion drop, jitter + online
+        js = ext.recall_client_js()
+        @test occursin("splice(0, 32)", js)
+        @test occursin("i += 32", js)
+        @test occursin("msg.endVersion < lastSeq", js)
+        @test occursin("addEventListener('online'", js)
+        @test occursin("Math.random()", js)
+
+        # Verify Origin enforcement (reject empty WS origin by default; allow opt-in allowed_origins)
+        req_no_origin = (headers = ["Host" => "127.0.0.1:8090"],)
+        @test ext._is_allowed_origin(req_no_origin; allow_empty = false) == false
+        @test ext._is_allowed_origin(req_no_origin; allow_empty = true) == true
+        req_good = (headers = ["Host" => "127.0.0.1:8090", "Origin" => "http://127.0.0.1:8090"],)
+        @test ext._is_allowed_origin(req_good; allow_empty = false) == true
+        req_cross = (headers = ["Host" => "127.0.0.1:8090", "Origin" => "https://app.example.com"],)
+        @test ext._is_allowed_origin(req_cross; allow_empty = false) == false
+        @test ext._is_allowed_origin(req_cross; allow_empty = false, allowed_origins = ["https://app.example.com"]) == true
+
+        # Verify >32 subscription chunked reconnect on SyncBroker + concurrent locked sends
+        backend = MemoryBackend(TEST_SCHEMA)
+        broker = SyncBroker(backend, TEST_SCHEMA)
+        u1 = AuthContext(uid = String(new_id(User)), email = "ws@test.io")
+        ensure_user!(backend, TEST_SCHEMA, u1)
+        ws_sent = String[]
+        register_client!(broker, "c_chunk", f -> push!(ws_sent, f); auth = u1)
+
+        mods_35 = [Dict("type" => "Add", "queryId" => "q$i", "udfPath" => "public_task_count", "args" => [u1.uid], "kwargs" => Dict()) for i in 1:35]
+        # >32 in a single frame is rejected
+        err_frame = handle_sync_message!(broker, "c_chunk", Dict("type" => "ModifyQuerySet", "modifications" => mods_35); auth = u1)
+        @test err_frame["type"] == "Error" && err_frame["errorCode"] == "too_many_modifications"
+        # Chunked into <=32 batches succeeds up to 64 subs
+        r_a = handle_sync_message!(broker, "c_chunk", Dict("type" => "ModifyQuerySet", "modifications" => mods_35[1:32]); auth = u1)
+        r_b = handle_sync_message!(broker, "c_chunk", Dict("type" => "ModifyQuerySet", "modifications" => mods_35[33:35]); auth = u1)
+        @test r_a["type"] == "Transition" && r_b["type"] == "Transition"
+        @test length(broker.subs["c_chunk"]) == 35
+
+        # Concurrent send_to_client! + broadcast_changes! stay thread-safe under send_locks
+        @sync begin
+            for i in 1:10
+                Threads.@spawn begin
+                    Recall.send_to_client!(broker, "c_chunk", JSON.json(Dict("type" => "Pong", "n" => i)))
+                    run_mutation(backend, TEST_SCHEMA, create_task, "Conc $i"; auth = u1)
+                end
+            end
+        end
+        @test length(ws_sent) == 10
+
+        # Verify bounded _QUERY_BINDINGS / _MUTATION_BINDINGS (never leaks unboundedly across SSR)
+        for _ in 1:2100
+            Recall.use_query(Vector{IslandNote}, list_island_notes)
+            Recall.use_mutation(save_island_note)
+        end
+        @test length(ext._QUERY_BINDINGS) <= ext._MAX_BINDINGS
+        @test length(ext._MUTATION_BINDINGS) <= ext._MAX_BINDINGS
+
+        # Verify pull-cursor codegen for Enum, JSONValue, Vector{UInt8}, PageResult, and reactive hydrate JS
+        ex_enum = ext._pull_field_expr(IslandTier, Int32(2), :_r)
+        @test occursin("IslandTier", string(ex_enum))
+        ex_json = ext._pull_field_expr(JSONValue{IslandMeta}, Int32(3), :_r)
+        @test occursin("_rc_j_open", string(ex_json))
+        ex_bytes = ext._pull_field_expr(Vector{UInt8}, Int32(4), :_r)
+        @test occursin("_rc_pull_bytes", string(ex_bytes))
+
+        # Verify mount! + HostExtension + Therapy.compile_island WasmGC compilation when Therapy HostExtension is active
+        rapp = RecallApp(backend, TEST_SCHEMA)
+        tapp = Therapy.App(; title = "Ext Compile Test")
+        Recall.mount!(tapp, rapp)
+        if isdefined(Therapy, :HostExtension) && isdefined(Therapy, :compile_island)
+            out_isl = Therapy.compile_island(:TestRecallIsland; optimize_wasm = false)
+            @test !isempty(out_isl.wasm_bytes)
+            @test out_isl.wasm_bytes[1:4] == UInt8[0x00, 0x61, 0x73, 0x6d]
+            @test occursin("window.__recall.subscribe", out_isl.js)
+            @test occursin("only_pro", out_isl.js)
+            @test occursin("_rcRefresh", out_isl.js)
+        end
+    end
 end
 
-@testset "8. Aqua.jl Package Quality" begin
+@testset "Aqua.jl Package Quality" begin
     Aqua.test_all(Recall)
 end

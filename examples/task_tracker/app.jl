@@ -13,7 +13,8 @@ function create_task_tracker_app()
         title = "Recall.jl Task Tracker",
         base_path = get(ENV, "SNAPSHOT_BASE_PATH", ""),
     )
-    Recall.mount!(app, recall_app; dev_mode = true)
+    dev_mode = lowercase(get(ENV, "RECALL_DEV_MODE", "false")) in ("1", "true", "yes")
+    Recall.mount!(app, recall_app; dev_mode = dev_mode)
     return app, recall_app
 end
 

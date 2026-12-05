@@ -40,7 +40,7 @@ function use_query end
 function use_mutation end
 
 # Exports — Types & RowStyle
-export Id, new_id, EpochMs, now_utc_ms, JSONValue, AuthContext, RecallError
+export Id, new_id, EpochMs, now_utc_ms, JSONValue, AuthContext, is_auth_expired, RecallError
 export check_finite, utf8_len, starts_with_bounds
 export RecallRowStyle, lift_value, lift_row, lower_value, row_to_wire
 
@@ -53,7 +53,7 @@ export AbstractRecallBackend, MemoryBackend
 export ReadEntry, ReadSet, WriteOp, WriteSet, ChangeRecord, OccConflictError
 export QueryCtx, MutationCtx, ActionCtx, PageResult
 export require, validate, require_auth
-export query, paginate, patch!
+export query, paginate, patch!, exists, get_many
 export change_overlaps_read_set
 
 # Exports — Functions
@@ -63,11 +63,11 @@ export run_query, run_mutation, run_action
 
 # Exports — Sync & DevServer
 export SyncBroker, QuerySubscription, register_client!, unregister_client!
-export handle_sync_message!, broadcast_changes!
-export RecallApp, status_payload, handle_rpc_request
+export handle_sync_message!, broadcast_changes!, schedule_broadcast!, send_to_client!, revoke_user!
+export RecallApp, status_payload, handle_rpc_request, clear_error!
 
 # Exports — Migrations
-export MigrationOp, MigrationPlan, plan, compile_migration_sql, write_migration!, verify
+export MigrationOp, MigrationPlan, plan, compile_migration_sql, write_migration!, migrate!, verify
 
 # Exports — Standalone Client
 export RecallClient, call_query, call_mutation, call_action

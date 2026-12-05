@@ -9,6 +9,37 @@ struct RecallRowStyle <: StructUtils.StructStyle end
 """Trait returning `true` only for types declared with `@table struct ...`."""
 _is_recall_table(::Type) = false
 
+function _parse_iso_epoch_ms(raw::AbstractString)::Union{Nothing, EpochMs}
+    s = strip(String(raw))
+    isempty(s) && return nothing
+    tz_offset_ms = Int64(0)
+    if endswith(s, 'Z') || endswith(s, 'z')
+        s = s[1:prevind(s, lastindex(s))]
+    else
+        m_tz = match(r"^(.+?)([+-])(\d{2}):?(\d{2})$", s)
+        if m_tz !== nothing && occursin(r"[T ]", m_tz.captures[1])
+            s = String(m_tz.captures[1])
+            sign = m_tz.captures[2] == "-" ? Int64(-1) : Int64(1)
+            hh = parse(Int64, m_tz.captures[3])
+            mm = parse(Int64, m_tz.captures[4])
+            tz_offset_ms = sign * (hh * 3600 + mm * 60) * Int64(1000)
+        end
+    end
+    s = replace(s, ' ' => 'T')
+    # Normalize fractional seconds to 3-digit milliseconds if Postgres emitted microseconds
+    m_frac = match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.(\d+)$", s)
+    if m_frac !== nothing
+        frac = rpad(m_frac.captures[2], 3, '0')[1:3]
+        s = string(m_frac.captures[1], ".", frac)
+    end
+    dt = try
+        Dates.DateTime(s, Dates.ISODateTimeFormat)
+    catch
+        return nothing
+    end
+    return EpochMs(EpochMs(dt).ms - tz_offset_ms)
+end
+
 # Convert raw driver cell values into target Julia field type `T`.
 function lift_value(::Type{T}, val) where {T}
     if val === nothing || val === missing
@@ -62,11 +93,13 @@ function lift_value(::Type{T}, val) where {T}
         val isa Integer && return EpochMs(Int64(val))
         val isa Dates.DateTime && return EpochMs(val)
         if val isa AbstractString
-            try
-                return EpochMs(parse(Int64, strip(val)))
-            catch
-                throw(RecallError(:type_mismatch, "Cannot lift string \"$val\" to EpochMs"; status = 400))
+            s = strip(val)
+            if occursin(r"^-?[0-9]{1,19}$", s)
+                return EpochMs(parse(Int64, s))
             end
+            parsed_dt = _parse_iso_epoch_ms(s)
+            parsed_dt !== nothing && return parsed_dt
+            throw(RecallError(:type_mismatch, "Cannot lift string \"$val\" to EpochMs"; status = 400))
         end
         throw(RecallError(:type_mismatch, "Cannot lift $(typeof(val)) to EpochMs"; status = 400))
     elseif T <: Id
@@ -88,7 +121,20 @@ function lift_value(::Type{T}, val) where {T}
         val isa T && return val
         inner = T.parameters[1]
         try
-            parsed = val isa AbstractString ? JSON.parse(val) : val
+            parsed = if val isa AbstractString
+                JSON.parse(val)
+            elseif val isa JSON.LazyValue
+                JSON.parse(val)
+            elseif val isa JSON.JSONText
+                JSON.parse(val.value)
+            else
+                val
+            end
+            if inner === Any
+                return T(parsed)
+            elseif inner === String && parsed isa AbstractString
+                return T(String(parsed))
+            end
             return T(StructUtils.make(inner, parsed, RecallRowStyle()))
         catch e
             throw(RecallError(:type_mismatch, "Cannot lift value to $T: $(sprint(showerror, e))"; status = 400))
@@ -96,6 +142,15 @@ function lift_value(::Type{T}, val) where {T}
     elseif T === Vector{UInt8}
         val isa Vector{UInt8} && return val
         val isa AbstractVector{UInt8} && return Vector{UInt8}(val)
+        if val isa AbstractVector
+            out = Vector{UInt8}(undef, length(val))
+            for i in eachindex(val)
+                el = val[i]
+                (el isa Integer && 0 <= el <= 255) || throw(RecallError(:type_mismatch, "Cannot lift vector element $(repr(el)) to UInt8"; status = 400))
+                out[i] = UInt8(el)
+            end
+            return out
+        end
         if val isa AbstractString
             try
                 return Base64.base64decode(val)
@@ -201,4 +256,94 @@ function row_to_wire(row::T)::Dict{String, Any} where {T}
         end
     end
     return d
+end
+
+"""
+    row_to_changelog_dict(td, row) -> Dict{String, Any}
+
+Serialize a storage row dict into canonical, backend-neutral JSON for `_recall_changelog`:
+`EpochMs`/`DateTime` -> `Int64` UTC ms, `Vector{UInt8}` -> Base64 `String`,
+`JSONValue`/`JSON.LazyValue` -> JSON text `String`, `Bool` -> `Bool`.
+"""
+function row_to_changelog_dict(td, row::AbstractDict)::Dict{String, Any}
+    out = Dict{String, Any}()
+    for col in td.columns
+        cname = String(col.name)
+        v = Base.get(row, cname, nothing)
+        if v === nothing || v === missing
+            out[cname] = nothing
+        elseif col.type_tag == "epoch_ms"
+            out[cname] = lift_value(EpochMs, v).ms
+        elseif col.type_tag == "bytes"
+            out[cname] = Base64.base64encode(lift_value(Vector{UInt8}, v))
+        elseif col.type_tag == "json"
+            if v isa AbstractString
+                out[cname] = String(v)
+            elseif v isa JSON.LazyValue
+                out[cname] = JSON.parse(v, JSON.JSONText).value
+            elseif v isa JSON.JSONText
+                out[cname] = v.value
+            elseif v isa JSONValue
+                out[cname] = JSON.json(v.value)
+            else
+                out[cname] = JSON.json(v)
+            end
+        elseif col.type_tag == "bool"
+            out[cname] = lift_value(Bool, v)
+        elseif col.type_tag == "i32" || col.type_tag == "enum"
+            out[cname] = Int32(lift_value(Int32, v))
+        elseif col.type_tag == "i64"
+            out[cname] = Int64(lift_value(Int64, v))
+        elseif col.type_tag == "f64"
+            out[cname] = check_finite(lift_value(Float64, v), col.name)
+        else
+            out[cname] = String(v)
+        end
+    end
+    return out
+end
+
+"""
+    changelog_dict_to_row(td, raw, dialect) -> Dict{String, Any}
+
+Restore a parsed `_recall_changelog` JSON dict into exact `dialect` storage types
+(`DateTime` for `:postgres` `epoch_ms`, `Int64` for `:sqlite` `epoch_ms`, `Vector{UInt8}` for `bytes`).
+"""
+function changelog_dict_to_row(td, raw::AbstractDict, dialect::Symbol = :sqlite)::Dict{String, Any}
+    out = Dict{String, Any}()
+    for col in td.columns
+        cname = String(col.name)
+        v = Base.get(raw, cname, nothing)
+        if v === nothing || v === missing
+            out[cname] = nothing
+        elseif col.type_tag == "epoch_ms"
+            em = lift_value(EpochMs, v)
+            out[cname] = lower_value(em, dialect)
+        elseif col.type_tag == "bytes"
+            out[cname] = lift_value(Vector{UInt8}, v)
+        elseif col.type_tag == "json"
+            if v isa AbstractString
+                out[cname] = String(v)
+            elseif v isa JSON.LazyValue
+                out[cname] = JSON.parse(v, JSON.JSONText).value
+            elseif v isa JSON.JSONText
+                out[cname] = v.value
+            else
+                out[cname] = JSON.json(v)
+            end
+        elseif col.type_tag == "bool"
+            b = lift_value(Bool, v)
+            out[cname] = lower_value(b, dialect)
+        elseif col.type_tag == "i32" || col.type_tag == "enum"
+            i = lift_value(Int32, v)
+            out[cname] = dialect === :sqlite ? Int64(i) : i
+        elseif col.type_tag == "i64"
+            out[cname] = lift_value(Int64, v)
+        elseif col.type_tag == "f64"
+            out[cname] = check_finite(lift_value(Float64, v), col.name)
+        else
+            out[cname] = String(v)
+        end
+    end
+    return out
 end

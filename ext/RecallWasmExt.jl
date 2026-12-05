@@ -77,6 +77,7 @@ function Recall.compile_edge_bundle(
                     "safety" => String(o.safety),
                     "table" => o.table,
                     "payload" => o.payload,
+                    (o.safety === :destructive && allow_destructive ? ("allow_destructive" => true,) : ())...,
                 )
                 for o in mp.ops
             ],

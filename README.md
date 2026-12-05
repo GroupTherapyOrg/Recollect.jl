@@ -32,7 +32,7 @@ Building a database-backed web app in Julia usually splinters the codebase acros
 
 ## Live Browser Example
 
-A working full-stack task tracker lives in [examples/task_tracker](examples/task_tracker). It combines `Recall.jl` and `Therapy.jl` in under 150 lines of Julia, serves live reactive subscriptions over `/_recall/ws`, and includes a live inspector showing the real WebSocket wire frames (`ModifyQuerySet`, `Transition`, `Mutation`, and `MutationResponse`), the compiled SQLite and PostgreSQL table definitions, and the live `/_recall/status` payload.
+A working full-stack task tracker lives in [examples/task_tracker](examples/task_tracker). It pairs a 53-line schema and function module ([src/schema.jl](examples/task_tracker/src/schema.jl)) and a 30-line server entrypoint ([app.jl](examples/task_tracker/app.jl)) with a live inspector UI ([src/routes/index.jl](examples/task_tracker/src/routes/index.jl)) that shows the WebSocket wire frames (`ModifyQuerySet`, `Transition`, `Mutation`, and `MutationResponse`), the compiled SQLite and PostgreSQL table definitions, and the `/_recall/status` payload (when `RECALL_DEV_MODE=1`).
 
 ![Live Recall.jl and Therapy.jl Task Tracker running in Chromium with real WebSocket wire frames](docs/assets/demo-task-tracker.png)
 
@@ -81,16 +81,16 @@ To run the example locally and test live multi-tab synchronization:
 
 ```bash
 julia --project=examples/task_tracker -e 'using Pkg; Pkg.instantiate()'
-julia --project=examples/task_tracker examples/task_tracker/app.jl
+RECALL_DEV_MODE=1 julia --project=examples/task_tracker examples/task_tracker/app.jl
 ```
 
 Open `http://127.0.0.1:8090` in two browser tabs side by side. Switch the second tab to **Open only**, then add or check off a task in the first tab. Both tabs update immediately over `/_recall/ws`, and the wire inspector prints each frame as it arrives.
 
 ## Production Backends and Hosting
 
-**Local and self-hosted storage.** Add `SQLite.jl` to persist data to a single local file in WAL mode with `STRICT` tables and foreign-key enforcement. Add `Postgres.jl` from `JuliaDatabases` to connect to any PostgreSQL instance with `LISTEN` and `NOTIFY` fan-out across application processes.
+**Local and self-hosted storage.** Add `SQLite.jl` to persist data to a single local file in WAL mode with `STRICT` tables, foreign-key enforcement, incremental `_recall_migrations` history, and bounded `_recall_changelog` retention. Add `Postgres.jl` from `JuliaDatabases` to connect to any PostgreSQL instance with `SERIALIZABLE` OCC commits, `REPEATABLE READ` snapshots, `JSONB`/`TIMESTAMPTZ`/`BYTEA` support, and incremental `migrate!` tracking (single-process WebSocket fan-out via `SyncBroker`; cross-process `LISTEN`/`NOTIFY` fan-out is planned for a future release).
 
-**Edge deployment with snapshot.show.** When `WasmTarget.jl` is loaded, `Recall.build_bundle` compiles your `@table` schema, migration plan, and WebAssembly-compatible database functions into a portable `recall.bundle.json` and `.wasm` artifact. On [snapshot.show](https://snapshot.show), each repository runs on its own isolated origin backed by a per-project SQLite Durable Object and sandboxed WebAssembly execution, delivering fast, isolated full-stack Julia apps with no servers to configure.
+**Edge deployment with snapshot.show.** When `WasmTarget.jl` is loaded, `Recall.compile_edge_bundle` compiles pure-Julia `@query` / `@mutation` functions alongside your `@table` schema and migration plan into a portable `recall.bundle.json` and `.wasm` artifact. On [snapshot.show](https://snapshot.show), declarative Recall schemas and queries run on an isolated origin backed by a per-project SQLite Durable Object, delivering isolated full-stack Julia apps with no servers to configure.
 
 ## Related Packages
 

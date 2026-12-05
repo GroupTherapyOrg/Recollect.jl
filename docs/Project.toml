@@ -1,0 +1,6 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+Recall = "b7e3c4a2-8d51-4e92-a31f-6c8e9f2a1d04"
+
+[compat]
+Documenter = "1"

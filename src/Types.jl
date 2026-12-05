@@ -136,6 +136,17 @@ struct AuthContext
     name::String
     is_owner::Bool
     role::Symbol
+    expires_at::Union{Nothing, EpochMs}
+end
+
+function AuthContext(
+    uid::String,
+    email::String,
+    name::String,
+    is_owner::Bool,
+    role::Symbol,
+)
+    return AuthContext(uid, email, name, is_owner, role, nothing)
 end
 
 function AuthContext(;
@@ -144,8 +155,16 @@ function AuthContext(;
     name::AbstractString = "",
     is_owner::Bool = false,
     role::Symbol = :member,
+    expires_at::Union{Nothing, EpochMs} = nothing,
 )
-    return AuthContext(String(uid), String(email), String(name), is_owner, role)
+    return AuthContext(String(uid), String(email), String(name), is_owner, role, expires_at)
+end
+
+"""Return `true` when `auth` has passed its `expires_at` timestamp."""
+@inline function is_auth_expired(auth::Union{Nothing, AuthContext}, now_ms::EpochMs = now_utc_ms())::Bool
+    auth === nothing && return false
+    auth.expires_at === nothing && return false
+    return now_ms.ms >= auth.expires_at.ms
 end
 
 """
@@ -165,12 +184,18 @@ RecallError(code::Symbol, message::AbstractString = string(code); status::Int = 
 
 function _default_error_status(code::Symbol)::Int
     code === :unauthenticated && return 401
+    code === :auth_expired && return 401
     code === :forbidden && return 403
     code === :not_found && return 404
     code === :conflict && return 409
     code === :occ_conflict && return 409
+    code === :unique_violation && return 409
+    code === :foreign_key_violation && return 409
     code === :migration_in_progress && return 409
+    code === :payload_too_large && return 413
+    code === :row_too_large && return 413
     code === :rate_limited && return 429
+    code === :too_many_subscriptions && return 429
     code === :quota_exceeded && return 402
     return 400
 end

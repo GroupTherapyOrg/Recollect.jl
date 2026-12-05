@@ -4,11 +4,15 @@ using Recall
 using Postgres
 using Postgres: DBInterface
 using JSON
+using SHA
 
 mutable struct PostgresBackend <: Recall.AbstractRecallBackend
     pool::Postgres.ConnectionPool
     dsn::String
+    changelog_retention::Int
 end
+
+PostgresBackend(pool::Postgres.ConnectionPool, dsn::String) = PostgresBackend(pool, dsn, 2048)
 
 Recall.backend_dialect(::PostgresBackend)::Symbol = :postgres
 
@@ -39,6 +43,8 @@ function _map_pg_error(e, snapshot_ver::Int64 = Int64(0), cur_ver::Int64 = Int64
         throw(Recall.RecallError(:foreign_key_violation, msg; status = 409))
     elseif code == "23502" || code == "23514" || occursin("violates not-null constraint", msg) || occursin("violates check constraint", msg)
         throw(Recall.RecallError(:constraint_violation, msg; status = 400))
+    elseif code == "57014" || occursin("canceling statement due to statement timeout", msg)
+        throw(Recall.RecallError(:query_timeout, msg; status = 504))
     end
     rethrow(e)
 end
@@ -47,7 +53,15 @@ function _pg_row_to_dict(td::Recall.TableDef, row)::Dict{String, Any}
     d = Dict{String, Any}()
     for col in td.columns
         v = getproperty(row, col.name)
-        d[String(col.name)] = v === missing ? nothing : v
+        if v === missing
+            d[String(col.name)] = nothing
+        elseif v isa JSON.LazyValue
+            d[String(col.name)] = JSON.parse(v, JSON.JSONText).value
+        elseif v isa JSON.JSONText
+            d[String(col.name)] = v.value
+        else
+            d[String(col.name)] = v
+        end
     end
     return d
 end
@@ -64,8 +78,21 @@ function Recall.postgres_backend(
     dsn::AbstractString,
     schema::Recall.Schema;
     pool_size::Int = 8,
+    allow_destructive::Bool = false,
+    allow_staged_expand::Bool = false,
+    changelog_retention::Int = 2048,
+    statement_timeout_ms::Int = 10_000,
 )::PostgresBackend
-    pool = Postgres.ConnectionPool(String(dsn); limit = pool_size)
+    dsn_str = String(dsn)
+    params = Postgres.parse_dsn(dsn_str)
+    pool = Postgres.ConnectionPool(; limit = pool_size) do
+        c = DBInterface.connect(Postgres.Connection, params)
+        DBInterface.execute(c, "SET TIME ZONE 'UTC';")
+        if statement_timeout_ms > 0
+            DBInterface.execute(c, "SET statement_timeout = $(Int(statement_timeout_ms));")
+        end
+        return c
+    end
     Postgres.with_connection(pool) do conn
         DBInterface.execute(conn, """
             CREATE TABLE IF NOT EXISTS _recall_meta (
@@ -86,12 +113,94 @@ function Recall.postgres_backend(
             );
         """)
         DBInterface.execute(conn, "CREATE INDEX IF NOT EXISTS idx_recall_changelog_seq ON _recall_changelog (seq);")
-        mp = Recall.plan(schema)
-        for stmt in Recall.compile_migration_sql(mp, :postgres)
-            DBInterface.execute(conn, stmt)
+        DBInterface.execute(conn, """
+            CREATE TABLE IF NOT EXISTS _recall_migrations (
+                idx INTEGER PRIMARY KEY,
+                tag TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                applied_at_ms BIGINT NOT NULL
+            );
+        """)
+    end
+    b = PostgresBackend(pool, dsn_str, max(1, changelog_retention))
+    Recall.migrate!(b, schema; allow_destructive = allow_destructive, allow_staged_expand = allow_staged_expand)
+    return b
+end
+
+function Recall.migrate!(
+    b::PostgresBackend,
+    schema::Recall.Schema;
+    allow_destructive::Bool = false,
+    allow_staged_expand::Bool = false,
+)::Dict{String, Any}
+    return Postgres.with_connection(b.pool) do conn
+        DBInterface.execute(conn, "BEGIN;")
+        try
+            prev_raw = nothing
+            for row in DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'schema_snapshot' FOR UPDATE")
+                prev_raw = String(row.val)
+                break
+            end
+            prev_snap = prev_raw === nothing ? nothing : JSON.parse(prev_raw)
+            mp = Recall.plan(schema; prev_snapshot = prev_snap)
+            if isempty(mp.ops)
+                if prev_snap === nothing
+                    DBInterface.execute(
+                        conn,
+                        "INSERT INTO _recall_meta (key, val) VALUES ('schema_snapshot', \$1) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val",
+                        (Recall.schema_json(schema),),
+                    )
+                end
+                DBInterface.execute(conn, "COMMIT;")
+                return Dict{String, Any}(
+                    "applied" => false,
+                    "ops" => 0,
+                    "safety" => "none",
+                    "from_sha256" => mp.from_sha256,
+                    "to_sha256" => mp.to_sha256,
+                )
+            end
+            stmts = Recall.compile_migration_sql(mp, :postgres; allow_destructive = allow_destructive, allow_staged_expand = allow_staged_expand)
+            next_snap = Recall._persisted_snapshot_after_migrate(schema, mp, allow_staged_expand)
+            next_snap_json = Recall._canonical_json(next_snap)
+            checksum = bytes2hex(SHA.sha256(next_snap_json))
+            for stmt in stmts
+                DBInterface.execute(conn, stmt)
+            end
+            max_idx = 0
+            for row in DBInterface.execute(conn, "SELECT COALESCE(MAX(idx), 0)::integer AS m FROM _recall_migrations")
+                max_idx = Int(row.m)
+                break
+            end
+            idx = max_idx + 1
+            tag = lpad(string(idx), 4, '0') * "_" * String(mp.safety)
+            DBInterface.execute(
+                conn,
+                "INSERT INTO _recall_migrations (idx, tag, checksum, applied_at_ms) VALUES (\$1, \$2, \$3, \$4)",
+                (idx, tag, checksum, Recall.now_utc_ms().ms),
+            )
+            DBInterface.execute(
+                conn,
+                "INSERT INTO _recall_meta (key, val) VALUES ('schema_snapshot', \$1) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val",
+                (next_snap_json,),
+            )
+            DBInterface.execute(conn, "COMMIT;")
+            return Dict{String, Any}(
+                "applied" => true,
+                "ops" => length(mp.ops),
+                "safety" => String(mp.safety),
+                "idx" => idx,
+                "tag" => tag,
+                "checksum" => checksum,
+                "from_sha256" => mp.from_sha256,
+                "to_sha256" => mp.to_sha256,
+            )
+        catch e
+            try DBInterface.execute(conn, "ROLLBACK;") catch end
+            e isa Recall.RecallError && rethrow(e)
+            _map_pg_error(e)
         end
     end
-    return PostgresBackend(pool, String(dsn))
 end
 
 function Recall.backend_version(b::PostgresBackend)::Int64
@@ -105,16 +214,20 @@ function Recall.backend_version(b::PostgresBackend)::Int64
 end
 
 function Recall.backend_with_snapshot(f::Function, b::PostgresBackend)
+    pinned = get(task_local_storage(), _PG_SNAPSHOT_CONN_KEY, nothing)
+    if pinned !== nothing && pinned[1] === b
+        return f(pinned[3])
+    end
     return Postgres.with_connection(b.pool) do conn
         DBInterface.execute(conn, "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;")
+        ver = Int64(0)
+        for row in DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'commit_ver'")
+            ver = parse(Int64, String(row.val))
+            break
+        end
         prev = get(task_local_storage(), _PG_SNAPSHOT_CONN_KEY, nothing)
-        task_local_storage(_PG_SNAPSHOT_CONN_KEY, (b, conn))
+        task_local_storage(_PG_SNAPSHOT_CONN_KEY, (b, conn, ver))
         try
-            ver = Int64(0)
-            for row in DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'commit_ver'")
-                ver = parse(Int64, String(row.val))
-                break
-            end
             res = f(ver)
             DBInterface.execute(conn, "COMMIT;")
             return res
@@ -141,6 +254,63 @@ function Recall.backend_get(b::PostgresBackend, td::Recall.TableDef, id::String)
     end
 end
 
+function Recall.backend_get_many(b::PostgresBackend, td::Recall.TableDef, ids::Vector{String})::Dict{String, Dict{String, Any}}
+    out = Dict{String, Dict{String, Any}}()
+    isempty(ids) && return out
+    return _pg_with_conn(b) do conn
+        for i in 1:500:length(ids)
+            chunk = ids[i:min(i + 499, length(ids))]
+            phs = join(["\$$k" for k in 1:length(chunk)], ", ")
+            sql = "SELECT * FROM \"$(td.name)\" WHERE \"id\" IN ($phs)"
+            for row in DBInterface.execute(conn, sql, Tuple(chunk))
+                d = _pg_row_to_dict(td, row)
+                out[String(d["id"])] = d
+            end
+        end
+        return out
+    end
+end
+
+function _pg_where_for_range(
+    td::Recall.TableDef,
+    ix::Recall.IndexDef,
+    eq_vals::Vector{Any},
+    rlo,
+    rhi,
+)::Tuple{String, Vector{Any}}
+    col_by_sym = Dict{Symbol, Recall.ColumnDef}(c.name => c for c in td.columns)
+    where_clauses = String[]
+    params = Any[]
+    for (i, v) in enumerate(eq_vals)
+        csym = ix.columns[i]
+        cname = String(csym)
+        if v === nothing
+            push!(where_clauses, "\"$cname\" IS NULL")
+        else
+            push!(params, v)
+            ph = _pg_placeholder(col_by_sym[csym], length(params))
+            push!(where_clauses, "\"$cname\" = $ph")
+        end
+    end
+    if rlo !== nothing || rhi !== nothing
+        rsym = ix.columns[length(eq_vals) + 1]
+        rcol = String(rsym)
+        rdef = col_by_sym[rsym]
+        if rlo !== nothing
+            push!(params, rlo)
+            ph = _pg_placeholder(rdef, length(params))
+            push!(where_clauses, "\"$rcol\" >= $ph")
+        end
+        if rhi !== nothing
+            push!(params, rhi)
+            ph = _pg_placeholder(rdef, length(params))
+            push!(where_clauses, "\"$rcol\" < $ph")
+        end
+    end
+    wsql = isempty(where_clauses) ? "" : " WHERE " * join(where_clauses, " AND ")
+    return (wsql, params)
+end
+
 function Recall.backend_query(
     b::PostgresBackend,
     td::Recall.TableDef,
@@ -151,38 +321,10 @@ function Recall.backend_query(
     order::Symbol,
     limit::Int,
 )::Vector{Dict{String, Any}}
-    where_clauses = String[]
-    params = Any[]
-    pidx = 0
-    for (i, v) in enumerate(eq_vals)
-        cname = String(ix.columns[i])
-        if v === nothing
-            push!(where_clauses, "\"$cname\" IS NULL")
-        else
-            pidx += 1
-            push!(where_clauses, "\"$cname\" = \$$pidx")
-            push!(params, v)
-        end
-    end
-    if rlo !== nothing || rhi !== nothing
-        rcol = String(ix.columns[length(eq_vals) + 1])
-        if rlo !== nothing
-            pidx += 1
-            push!(where_clauses, "\"$rcol\" >= \$$pidx")
-            push!(params, rlo)
-        end
-        if rhi !== nothing
-            pidx += 1
-            push!(where_clauses, "\"$rcol\" < \$$pidx")
-            push!(params, rhi)
-        end
-    end
-    wsql = isempty(where_clauses) ? "" : " WHERE " * join(where_clauses, " AND ")
-    dir = order === :desc ? "DESC" : "ASC"
-    osql = " ORDER BY " * join(["\"$(String(c))\" $dir" for c in ix.columns], ", ") * ", \"id\" $dir"
-    pidx += 1
-    sql = "SELECT * FROM \"$(td.name)\"$wsql$osql LIMIT \$$pidx"
+    wsql, params = _pg_where_for_range(td, ix, eq_vals, rlo, rhi)
+    osql = Recall._sql_order_clause(ix, order)
     push!(params, limit)
+    sql = "SELECT * FROM \"$(td.name)\"$wsql$osql LIMIT \$$(length(params))"
     return _pg_with_conn(b) do conn
         out = Dict{String, Any}[]
         for row in DBInterface.execute(conn, sql, Tuple(params))
@@ -190,6 +332,117 @@ function Recall.backend_query(
         end
         out
     end
+end
+
+function Recall.backend_paginate(
+    b::PostgresBackend,
+    td::Recall.TableDef,
+    ix::Recall.IndexDef,
+    eq_vals::Vector{Any},
+    after_cols::Union{Nothing, Vector{Any}},
+    after_id::Union{Nothing, String},
+    order::Symbol,
+    limit::Int,
+)::Vector{Dict{String, Any}}
+    where_clauses = String[]
+    params = Any[]
+    Recall._append_keyset_where!(
+        where_clauses,
+        params,
+        td,
+        ix,
+        eq_vals,
+        after_cols,
+        after_id,
+        order,
+        _pg_placeholder,
+    )
+    wsql = isempty(where_clauses) ? "" : " WHERE " * join(where_clauses, " AND ")
+    osql = Recall._sql_order_clause(ix, order)
+    push!(params, limit)
+    sql = "SELECT * FROM \"$(td.name)\"$wsql$osql LIMIT \$$(length(params))"
+    return _pg_with_conn(b) do conn
+        out = Dict{String, Any}[]
+        for row in DBInterface.execute(conn, sql, Tuple(params))
+            push!(out, _pg_row_to_dict(td, row))
+        end
+        out
+    end
+end
+
+function Recall.backend_count(
+    b::PostgresBackend,
+    td::Recall.TableDef,
+    ix::Recall.IndexDef,
+    eq_vals::Vector{Any},
+    rlo,
+    rhi,
+)::Int
+    wsql, params = _pg_where_for_range(td, ix, eq_vals, rlo, rhi)
+    sql = "SELECT COUNT(*)::bigint AS cnt FROM \"$(td.name)\"$wsql"
+    return _pg_with_conn(b) do conn
+        for row in DBInterface.execute(conn, sql, Tuple(params))
+            return Int(row.cnt)
+        end
+        return 0
+    end
+end
+
+function _decode_pg_changelog_row(schema::Recall.Schema, ch_row)::Recall.ChangeRecord
+    tname = String(ch_row.table_name)
+    td = Base.get(schema.by_name, tname, nothing)
+    pre = if ch_row.pre_json === missing
+        nothing
+    else
+        p = JSON.parse(String(ch_row.pre_json))
+        td === nothing ? p : Recall.changelog_dict_to_row(td, p, :postgres)
+    end
+    post = if ch_row.post_json === missing
+        nothing
+    else
+        p = JSON.parse(String(ch_row.post_json))
+        td === nothing ? p : Recall.changelog_dict_to_row(td, p, :postgres)
+    end
+    return Recall.ChangeRecord(Int64(ch_row.seq), tname, String(ch_row.row_id), pre, post)
+end
+
+function _prune_pg_changelog!(conn, retention::Int)
+    total = 0
+    for row in DBInterface.execute(conn, "SELECT COUNT(*)::bigint AS cnt FROM _recall_changelog")
+        total = Int(row.cnt)
+        break
+    end
+    total > retention || return nothing
+    cutoff_seq = nothing
+    for row in DBInterface.execute(
+        conn,
+        "SELECT seq FROM _recall_changelog ORDER BY seq DESC, id DESC LIMIT 1 OFFSET \$1",
+        (retention - 1,),
+    )
+        cutoff_seq = Int64(row.seq)
+        break
+    end
+    cutoff_seq === nothing && return nothing
+    max_evicted = nothing
+    for row in DBInterface.execute(conn, "SELECT MAX(seq) AS m FROM _recall_changelog WHERE seq < \$1", (cutoff_seq,))
+        max_evicted = row.m === missing ? nothing : Int64(row.m)
+        break
+    end
+    max_evicted === nothing && return nothing
+    DBInterface.execute(conn, "DELETE FROM _recall_changelog WHERE seq < \$1", (cutoff_seq,))
+    cur_min = Int64(0)
+    for row in DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'min_retained_seq'")
+        cur_min = parse(Int64, String(row.val))
+        break
+    end
+    if max_evicted > cur_min
+        DBInterface.execute(
+            conn,
+            "INSERT INTO _recall_meta (key, val) VALUES ('min_retained_seq', \$1) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val",
+            (string(max_evicted),),
+        )
+    end
+    return nothing
 end
 
 function Recall.backend_commit_occ(
@@ -223,9 +476,7 @@ function Recall.backend_commit_occ(
                     (snapshot_ver,),
                 )
                 for ch_row in q_cl
-                    pre = ch_row.pre_json === missing ? nothing : JSON.parse(String(ch_row.pre_json))
-                    post = ch_row.post_json === missing ? nothing : JSON.parse(String(ch_row.post_json))
-                    ch = Recall.ChangeRecord(Int64(ch_row.seq), String(ch_row.table_name), String(ch_row.row_id), pre, post)
+                    ch = _decode_pg_changelog_row(schema, ch_row)
                     if Recall.change_overlaps_read_set(ch, schema, read_set)
                         DBInterface.execute(conn, "ROLLBACK;")
                         throw(Recall.OccConflictError(snapshot_ver, cur_ver))
@@ -281,18 +532,16 @@ function Recall.backend_commit_occ(
                 end
             end
             for ch in changes
+                td = schema[ch.table]
+                pre_str = ch.pre_row === nothing ? missing : JSON.json(Recall.row_to_changelog_dict(td, ch.pre_row))
+                post_str = ch.post_row === nothing ? missing : JSON.json(Recall.row_to_changelog_dict(td, ch.post_row))
                 DBInterface.execute(
                     conn,
                     "INSERT INTO _recall_changelog (seq, table_name, row_id, pre_json, post_json) VALUES (\$1, \$2, \$3, \$4::jsonb, \$5::jsonb)",
-                    (
-                        ch.seq,
-                        ch.table,
-                        ch.id,
-                        ch.pre_row === nothing ? missing : JSON.json(ch.pre_row),
-                        ch.post_row === nothing ? missing : JSON.json(ch.post_row),
-                    ),
+                    (ch.seq, ch.table, ch.id, pre_str, post_str),
                 )
             end
+            _prune_pg_changelog!(conn, b.changelog_retention)
             DBInterface.execute(conn, "UPDATE _recall_meta SET val = \$1 WHERE key = 'commit_ver'", (string(next_ver),))
             DBInterface.execute(conn, "COMMIT;")
             return (next_ver, changes)

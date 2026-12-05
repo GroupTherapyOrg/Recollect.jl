@@ -3,11 +3,15 @@ module RecallSQLiteExt
 using Recall
 using SQLite
 using JSON
+using SHA
 
 mutable struct SQLiteBackend <: Recall.AbstractRecallBackend
     db::SQLite.DB
     lock::ReentrantLock
+    changelog_retention::Int
 end
+
+SQLiteBackend(db::SQLite.DB, lock::ReentrantLock) = SQLiteBackend(db, lock, 2048)
 
 function _exec_close!(db::SQLite.DB, sql::AbstractString, params = ())
     stmt = SQLite.Stmt(db, sql)
@@ -42,7 +46,13 @@ function _query_one_val(db::SQLite.DB, sql::AbstractString, col::Symbol, fallbac
     end
 end
 
-function Recall.sqlite_backend(path::AbstractString, schema::Recall.Schema)::SQLiteBackend
+function Recall.sqlite_backend(
+    path::AbstractString,
+    schema::Recall.Schema;
+    allow_destructive::Bool = false,
+    allow_staged_expand::Bool = false,
+    changelog_retention::Int = 2048,
+)::SQLiteBackend
     db = SQLite.DB(String(path))
     _exec_close!(db, "PRAGMA foreign_keys = ON;")
     _exec_close!(db, "PRAGMA journal_mode = WAL;")
@@ -54,6 +64,7 @@ function Recall.sqlite_backend(path::AbstractString, schema::Recall.Schema)::SQL
         ) STRICT;
     """)
     _exec_close!(db, "INSERT OR IGNORE INTO _recall_meta (key, val) VALUES ('commit_ver', '0');")
+    _exec_close!(db, "INSERT OR IGNORE INTO _recall_meta (key, val) VALUES ('min_retained_seq', '0');")
     _exec_close!(db, """
         CREATE TABLE IF NOT EXISTS _recall_changelog (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -65,11 +76,81 @@ function Recall.sqlite_backend(path::AbstractString, schema::Recall.Schema)::SQL
         ) STRICT;
     """)
     _exec_close!(db, "CREATE INDEX IF NOT EXISTS idx_recall_changelog_seq ON _recall_changelog (seq);")
-    mp = Recall.plan(schema)
-    for stmt in Recall.compile_migration_sql(mp, :sqlite)
-        _exec_close!(db, stmt)
+    _exec_close!(db, """
+        CREATE TABLE IF NOT EXISTS _recall_migrations (
+            idx INTEGER PRIMARY KEY,
+            tag TEXT NOT NULL,
+            checksum TEXT NOT NULL,
+            applied_at_ms INTEGER NOT NULL
+        ) STRICT;
+    """)
+    b = SQLiteBackend(db, ReentrantLock(), max(1, changelog_retention))
+    Recall.migrate!(b, schema; allow_destructive = allow_destructive, allow_staged_expand = allow_staged_expand)
+    return b
+end
+
+function Recall.migrate!(
+    b::SQLiteBackend,
+    schema::Recall.Schema;
+    allow_destructive::Bool = false,
+    allow_staged_expand::Bool = false,
+)::Dict{String, Any}
+    return lock(b.lock) do
+        prev_raw = _query_one_val(b.db, "SELECT val FROM _recall_meta WHERE key = 'schema_snapshot'", :val, nothing)
+        prev_snap = (prev_raw === nothing || prev_raw === missing) ? nothing : JSON.parse(String(prev_raw))
+        mp = Recall.plan(schema; prev_snapshot = prev_snap)
+        if isempty(mp.ops)
+            if prev_snap === nothing
+                snap_json = Recall.schema_json(schema)
+                _exec_close!(b.db, "INSERT OR REPLACE INTO _recall_meta (key, val) VALUES ('schema_snapshot', ?)", (snap_json,))
+            end
+            return Dict{String, Any}(
+                "applied" => false,
+                "ops" => 0,
+                "safety" => "none",
+                "from_sha256" => mp.from_sha256,
+                "to_sha256" => mp.to_sha256,
+            )
+        end
+        stmts = Recall.compile_migration_sql(mp, :sqlite; allow_destructive = allow_destructive, allow_staged_expand = allow_staged_expand)
+        next_snap = Recall._persisted_snapshot_after_migrate(schema, mp, allow_staged_expand)
+        next_snap_json = Recall._canonical_json(next_snap)
+        checksum = bytes2hex(SHA.sha256(next_snap_json))
+        _exec_close!(b.db, "BEGIN IMMEDIATE;")
+        try
+            for stmt in stmts
+                _exec_close!(b.db, stmt)
+            end
+            max_idx = _query_one_val(b.db, "SELECT COALESCE(MAX(idx), 0) AS m FROM _recall_migrations", :m, Int64(0))
+            idx = Int(max_idx === missing ? 0 : max_idx) + 1
+            tag = lpad(string(idx), 4, '0') * "_" * String(mp.safety)
+            _exec_close!(
+                b.db,
+                "INSERT INTO _recall_migrations (idx, tag, checksum, applied_at_ms) VALUES (?, ?, ?, ?)",
+                (idx, tag, checksum, Recall.now_utc_ms().ms),
+            )
+            _exec_close!(
+                b.db,
+                "INSERT OR REPLACE INTO _recall_meta (key, val) VALUES ('schema_snapshot', ?)",
+                (next_snap_json,),
+            )
+            _exec_close!(b.db, "COMMIT;")
+            return Dict{String, Any}(
+                "applied" => true,
+                "ops" => length(mp.ops),
+                "safety" => String(mp.safety),
+                "idx" => idx,
+                "tag" => tag,
+                "checksum" => checksum,
+                "from_sha256" => mp.from_sha256,
+                "to_sha256" => mp.to_sha256,
+            )
+        catch e
+            try _exec_close!(b.db, "ROLLBACK;") catch end
+            e isa Recall.RecallError && rethrow(e)
+            _map_sqlite_error(e)
+        end
     end
-    return SQLiteBackend(db, ReentrantLock())
 end
 
 function Recall.backend_with_snapshot(f::Function, b::SQLiteBackend)
@@ -118,16 +199,32 @@ function Recall.backend_get(b::SQLiteBackend, td::Recall.TableDef, id::String)::
     end
 end
 
-function Recall.backend_query(
-    b::SQLiteBackend,
+function Recall.backend_get_many(b::SQLiteBackend, td::Recall.TableDef, ids::Vector{String})::Dict{String, Dict{String, Any}}
+    out = Dict{String, Dict{String, Any}}()
+    isempty(ids) && return out
+    return lock(b.lock) do
+        for i in 1:500:length(ids)
+            chunk = ids[i:min(i + 499, length(ids))]
+            phs = join(fill("?", length(chunk)), ", ")
+            sql = "SELECT * FROM \"$(td.name)\" WHERE \"id\" IN ($phs)"
+            _query_rows(b.db, sql, Tuple(chunk)) do q
+                for row in q
+                    d = _sqlite_row_to_dict(td, row)
+                    out[String(d["id"])] = d
+                end
+            end
+        end
+        return out
+    end
+end
+
+function _sqlite_where_for_range(
     td::Recall.TableDef,
     ix::Recall.IndexDef,
     eq_vals::Vector{Any},
     rlo,
     rhi,
-    order::Symbol,
-    limit::Int,
-)::Vector{Dict{String, Any}}
+)::Tuple{String, Vector{Any}}
     where_clauses = String[]
     params = Any[]
     for (i, v) in enumerate(eq_vals)
@@ -151,8 +248,21 @@ function Recall.backend_query(
         end
     end
     wsql = isempty(where_clauses) ? "" : " WHERE " * join(where_clauses, " AND ")
-    dir = order === :desc ? "DESC" : "ASC"
-    osql = " ORDER BY " * join(["\"$(String(c))\" $dir" for c in ix.columns], ", ") * ", \"id\" $dir"
+    return (wsql, params)
+end
+
+function Recall.backend_query(
+    b::SQLiteBackend,
+    td::Recall.TableDef,
+    ix::Recall.IndexDef,
+    eq_vals::Vector{Any},
+    rlo,
+    rhi,
+    order::Symbol,
+    limit::Int,
+)::Vector{Dict{String, Any}}
+    wsql, params = _sqlite_where_for_range(td, ix, eq_vals, rlo, rhi)
+    osql = Recall._sql_order_clause(ix, order)
     sql = "SELECT * FROM \"$(td.name)\"$wsql$osql LIMIT ?"
     push!(params, limit)
     return lock(b.lock) do
@@ -166,6 +276,108 @@ function Recall.backend_query(
     end
 end
 
+function Recall.backend_paginate(
+    b::SQLiteBackend,
+    td::Recall.TableDef,
+    ix::Recall.IndexDef,
+    eq_vals::Vector{Any},
+    after_cols::Union{Nothing, Vector{Any}},
+    after_id::Union{Nothing, String},
+    order::Symbol,
+    limit::Int,
+)::Vector{Dict{String, Any}}
+    where_clauses = String[]
+    params = Any[]
+    Recall._append_keyset_where!(
+        where_clauses,
+        params,
+        td,
+        ix,
+        eq_vals,
+        after_cols,
+        after_id,
+        order,
+        (_cdef, _idx) -> "?",
+    )
+    wsql = isempty(where_clauses) ? "" : " WHERE " * join(where_clauses, " AND ")
+    osql = Recall._sql_order_clause(ix, order)
+    sql = "SELECT * FROM \"$(td.name)\"$wsql$osql LIMIT ?"
+    push!(params, limit)
+    return lock(b.lock) do
+        out = Dict{String, Any}[]
+        _query_rows(b.db, sql, Tuple(params)) do q
+            for row in q
+                push!(out, _sqlite_row_to_dict(td, row))
+            end
+        end
+        out
+    end
+end
+
+function Recall.backend_count(
+    b::SQLiteBackend,
+    td::Recall.TableDef,
+    ix::Recall.IndexDef,
+    eq_vals::Vector{Any},
+    rlo,
+    rhi,
+)::Int
+    wsql, params = _sqlite_where_for_range(td, ix, eq_vals, rlo, rhi)
+    sql = "SELECT COUNT(*) AS cnt FROM \"$(td.name)\"$wsql"
+    return lock(b.lock) do
+        v = _query_rows(b.db, sql, Tuple(params)) do q
+            for row in q
+                return Int(row.cnt)
+            end
+            return 0
+        end
+        return v
+    end
+end
+
+function _decode_sqlite_changelog_row(schema::Recall.Schema, ch_row)::Recall.ChangeRecord
+    tname = String(ch_row.table_name)
+    td = Base.get(schema.by_name, tname, nothing)
+    pre = if ch_row.pre_json === missing
+        nothing
+    else
+        p = JSON.parse(String(ch_row.pre_json))
+        td === nothing ? p : Recall.changelog_dict_to_row(td, p, :sqlite)
+    end
+    post = if ch_row.post_json === missing
+        nothing
+    else
+        p = JSON.parse(String(ch_row.post_json))
+        td === nothing ? p : Recall.changelog_dict_to_row(td, p, :sqlite)
+    end
+    return Recall.ChangeRecord(Int64(ch_row.seq), tname, String(ch_row.row_id), pre, post)
+end
+
+function _prune_sqlite_changelog!(db::SQLite.DB, retention::Int)
+    total = Int(_query_one_val(db, "SELECT COUNT(*) AS cnt FROM _recall_changelog", :cnt, Int64(0)))
+    total > retention || return nothing
+    cutoff_seq = _query_rows(db, "SELECT seq FROM _recall_changelog ORDER BY seq DESC, id DESC LIMIT 1 OFFSET ?", (retention - 1,)) do q
+        for row in q
+            return Int64(row.seq)
+        end
+        return nothing
+    end
+    cutoff_seq === nothing && return nothing
+    max_evicted = _query_rows(db, "SELECT MAX(seq) AS m FROM _recall_changelog WHERE seq < ?", (cutoff_seq,)) do q
+        for row in q
+            return row.m === missing ? nothing : Int64(row.m)
+        end
+        return nothing
+    end
+    max_evicted === nothing && return nothing
+    _exec_close!(db, "DELETE FROM _recall_changelog WHERE seq < ?", (cutoff_seq,))
+    cur_min = parse(Int64, String(_query_one_val(db, "SELECT val FROM _recall_meta WHERE key = 'min_retained_seq'", :val, "0")))
+    if max_evicted > cur_min
+        _exec_close!(db, "INSERT OR REPLACE INTO _recall_meta (key, val) VALUES ('min_retained_seq', ?)", (string(max_evicted),))
+    end
+    return nothing
+end
+
 function Recall.backend_commit_occ(
     b::SQLiteBackend,
     schema::Recall.Schema,
@@ -177,12 +389,15 @@ function Recall.backend_commit_occ(
         _exec_close!(b.db, "BEGIN IMMEDIATE;")
         try
             cur_ver = parse(Int64, String(_query_one_val(b.db, "SELECT val FROM _recall_meta WHERE key = 'commit_ver'", :val, "0")))
+            min_retained = parse(Int64, String(_query_one_val(b.db, "SELECT val FROM _recall_meta WHERE key = 'min_retained_seq'", :val, "0")))
             if cur_ver > snapshot_ver && !isempty(read_set.entries)
+                if snapshot_ver < min_retained
+                    _exec_close!(b.db, "ROLLBACK;")
+                    throw(Recall.OccConflictError(snapshot_ver, cur_ver))
+                end
                 conflict = _query_rows(b.db, "SELECT seq, table_name, row_id, pre_json, post_json FROM _recall_changelog WHERE seq > ?", (snapshot_ver,)) do q_cl
                     for ch_row in q_cl
-                        pre = ch_row.pre_json === missing ? nothing : JSON.parse(String(ch_row.pre_json))
-                        post = ch_row.post_json === missing ? nothing : JSON.parse(String(ch_row.post_json))
-                        ch = Recall.ChangeRecord(Int64(ch_row.seq), String(ch_row.table_name), String(ch_row.row_id), pre, post)
+                        ch = _decode_sqlite_changelog_row(schema, ch_row)
                         if Recall.change_overlaps_read_set(ch, schema, read_set)
                             return true
                         end
@@ -230,6 +445,7 @@ function Recall.backend_commit_occ(
                 elseif op.kind === :patch
                     pre === nothing && throw(Recall.RecallError(:not_found, "Row $(op.id) not found in $(td.name)"; status = 404))
                     ks = sort(collect(keys(op.data)))
+                    isempty(ks) && continue
                     sets = join(["\"$k\" = ?" for k in ks], ", ")
                     vals = (Any[op.data[k] === nothing ? missing : op.data[k] for k in ks]..., op.id)
                     _exec_close!(b.db, "UPDATE \"$(td.name)\" SET $sets WHERE \"id\" = ?", vals)
@@ -242,18 +458,16 @@ function Recall.backend_commit_occ(
                 end
             end
             for ch in changes
+                td = schema[ch.table]
+                pre_str = ch.pre_row === nothing ? missing : JSON.json(Recall.row_to_changelog_dict(td, ch.pre_row))
+                post_str = ch.post_row === nothing ? missing : JSON.json(Recall.row_to_changelog_dict(td, ch.post_row))
                 _exec_close!(
                     b.db,
                     "INSERT INTO _recall_changelog (seq, table_name, row_id, pre_json, post_json) VALUES (?, ?, ?, ?, ?)",
-                    (
-                        ch.seq,
-                        ch.table,
-                        ch.id,
-                        ch.pre_row === nothing ? missing : JSON.json(ch.pre_row),
-                        ch.post_row === nothing ? missing : JSON.json(ch.post_row),
-                    ),
+                    (ch.seq, ch.table, ch.id, pre_str, post_str),
                 )
             end
+            _prune_sqlite_changelog!(b.db, b.changelog_retention)
             _exec_close!(b.db, "UPDATE _recall_meta SET val = ? WHERE key = 'commit_ver'", (string(next_ver),))
             _exec_close!(b.db, "COMMIT;")
             return (next_ver, changes)
