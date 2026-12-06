@@ -13,6 +13,7 @@ include("Types.jl")
 include("RowStyle.jl")
 include("Schema.jl")
 include("Database.jl")
+include("Secrets.jl")
 include("Functions.jl")
 include("MemoryBackend.jl")
 include("Sync.jl")
@@ -55,6 +56,9 @@ export QueryCtx, MutationCtx, ActionCtx, PageResult
 export require, validate, require_auth
 export query, paginate, patch!, exists, get_many
 export change_overlaps_read_set
+
+# Exports — Secrets (Action-only)
+export SecretValue, secret, reveal, with_secret, shred!, is_shredded
 
 # Exports — Functions
 export @query, @mutation, @action

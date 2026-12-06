@@ -761,6 +761,55 @@ include("conformance.jl")
             @test occursin("_rcRefresh", out_isl.js)
         end
     end
+
+    @testset "Action-only Secrets Guardrail" begin
+        b = MemoryBackend(TEST_SCHEMA)
+        @action auth = :public function _test_action_secret(ctx::ActionCtx)::String
+            s = secret(ctx, "RECOLLECT_TEST_API_KEY")
+            @test !occursin("live-key-xyz", string(s))
+            @test !occursin("live-key-xyz", repr(s))
+            res = with_secret(v -> "len=" * string(length(v)), s)
+            shred!(s)
+            @test is_shredded(s)
+            @test_throws RecollectError reveal(s)
+            return res
+        end
+        @query auth = :public function _test_query_secret(ctx::QueryCtx)::String
+            s = secret(ctx, "RECOLLECT_TEST_API_KEY")
+            return reveal(s)
+        end
+        @mutation auth = :public function _test_mut_secret(ctx::MutationCtx)::String
+            s = secret(ctx, "RECOLLECT_TEST_API_KEY")
+            return reveal(s)
+        end
+        @action auth = :public function _test_missing_sec(ctx::ActionCtx)::String
+            return reveal(secret(ctx, "RECOLLECT_MISSING_KEY"))
+        end
+
+        withenv("RECOLLECT_TEST_API_KEY" => "live-key-xyz") do
+            @test run_action(b, TEST_SCHEMA, _test_action_secret) == "len=12"
+            err_q = try; run_query(b, TEST_SCHEMA, _test_query_secret); nothing; catch e; e; end
+            @test err_q isa RecollectError && err_q.code === :secret_forbidden_in_tx
+            err_m = try; run_mutation(b, TEST_SCHEMA, _test_mut_secret); nothing; catch e; e; end
+            @test err_m isa RecollectError && err_m.code === :secret_forbidden_in_tx
+        end
+
+        withenv("RECOLLECT_MISSING_KEY" => nothing) do
+            err_miss = try; run_action(b, TEST_SCHEMA, _test_missing_sec); nothing; catch e; e; end
+            @test err_miss isa RecollectError && err_miss.code === :missing_secret
+        end
+
+        # Secrets cannot be persisted into DB columns or serialized over RPC/WebSocket
+        sv = SecretValue("TOKEN", "do-not-leak")
+        buf = Base.SecretBuffer("do-not-leak-buf")
+        @test_throws RecollectError lower_value(sv, :sqlite)
+        @test_throws RecollectError lower_value(buf, :postgres)
+        @test_throws RecollectError Recollect._serialize_query_result(sv)
+        @test_throws RecollectError Recollect._serialize_query_result(Dict("nested" => [sv]))
+        @test_throws RecollectError Recollect._serialize_query_result(buf)
+        shred!(sv)
+        Base.shred!(buf)
+    end
 end
 
 @testset "Aqua.jl Package Quality" begin

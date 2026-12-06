@@ -146,6 +146,8 @@ end
 function _serialize_query_result(val)
     if val === nothing
         return nothing
+    elseif val isa SecretValue || val isa Base.SecretBuffer
+        throw(RecollectError(:secret_leak_forbidden, "Refused to serialize a secret value into an RPC or WebSocket response"; status = 500))
     elseif val isa AbstractVector
         return [_serialize_query_result(x) for x in val]
     elseif val isa PageResult

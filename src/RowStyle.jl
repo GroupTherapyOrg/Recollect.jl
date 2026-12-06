@@ -203,6 +203,9 @@ Lower a typed Julia value into a dialect-safe bind parameter (`:sqlite`, `:postg
 """
 function lower_value(val, dialect::Symbol = :sqlite)
     val === nothing && return nothing
+    if val isa SecretValue || val isa Base.SecretBuffer
+        throw(RecollectError(:secret_leak_forbidden, "Refused to persist a secret value into a database column"; status = 400))
+    end
     if val isa Id
         return val.val
     elseif val isa EpochMs
