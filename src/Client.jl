@@ -1,7 +1,7 @@
 # Client.jl — Standalone HTTP RPC client using Julia stdlib Downloads.jl
 #
-# Zero HTTP.jl dependency: works cleanly inside Pluto notebooks (HTTP 1.x),
-# Snapshot.jl, Therapy.jl (HTTP 2.x), and standalone Julia scripts.
+# Zero HTTP.jl dependency: works cleanly inside Pluto notebooks,
+# Snapshot.jl, Therapy.jl, and standalone Julia scripts.
 
 struct RecallClient
     base_url::String

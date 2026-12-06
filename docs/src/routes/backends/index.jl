@@ -19,7 +19,7 @@ function BackendsPage()
                 H1(:class => "rc-display text-3xl sm:text-4xl", "One contract, four storage targets"),
                 P(
                     :class => "rc-lede",
-                    "Recall.jl uses Julia package extensions so core installs stay lightweight and conflict-free across HTTP 1.x (Pluto/Snapshot) and HTTP 2.x (Therapy) environments.",
+                    "Recall.jl uses Julia package extensions so core installs stay lightweight with zero binary artifacts or HTTP.jl lock-in, working cleanly alongside Therapy.jl, Snapshot.jl, Pluto, and standalone scripts.",
                 ),
             ),
             Section(

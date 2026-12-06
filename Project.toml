@@ -4,7 +4,7 @@ authors = ["Dale Black <djblack@uci.edu>"]
 version = "0.2.0"
 
 # Zero HTTP.jl and zero _jll binary artifacts in core [deps] so Recall.jl
-# installs cleanly in both Pluto/Snapshot.jl (HTTP 1.x) and Therapy.jl (HTTP 2.x).
+# stays lightweight across Therapy.jl, Snapshot.jl, Pluto, and standalone scripts.
 [deps]
 Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
