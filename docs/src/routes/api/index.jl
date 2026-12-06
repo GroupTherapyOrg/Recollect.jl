@@ -19,7 +19,7 @@ function ApiPage()
                 H1(:class => "rc-display text-3xl sm:text-4xl", "Public API"),
                 P(
                     :class => "rc-lede",
-                    "Complete reference for Recall.jl v0.2.0 core exports and package extensions.",
+                    "Complete reference for Recall.jl v0.1.0 core exports and package extensions.",
                 ),
             ),
             Section(

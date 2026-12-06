@@ -134,7 +134,7 @@ Recall.migrate!(backend, SCHEMA)
 auth = AuthContext(uid = String(new_id(User)), email = "ada@example.com")
 ensure_user!(backend, SCHEMA, auth)
 
-task = run_mutation(backend, SCHEMA, add_task, "Ship v0.2.0"; auth = auth)
+task = run_mutation(backend, SCHEMA, add_task, "Ship v0.1.0"; auth = auth)
 page = run_query(backend, SCHEMA, open_tasks; auth = auth)"""),
             ),
             Section(

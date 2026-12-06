@@ -1,7 +1,7 @@
 name = "Recall"
 uuid = "b7e3c4a2-8d51-4e92-a31f-6c8e9f2a1d04"
 authors = ["Dale Black <djblack@uci.edu>"]
-version = "0.2.0"
+version = "0.1.0"
 
 # Zero HTTP.jl and zero _jll binary artifacts in core [deps] so Recall.jl
 # stays lightweight across Therapy.jl, Snapshot.jl, Pluto, and standalone scripts.
