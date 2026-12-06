@@ -18,7 +18,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Recall.jl
+      - name: Checkout Recollect.jl
         uses: actions/checkout@v4
 
       - name: Setup Julia & cached depot

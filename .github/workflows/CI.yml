@@ -36,14 +36,14 @@ jobs:
       - uses: julia-actions/julia-runtest@v1
         with:
           coverage: false
-      - name: Verify SQLite extension (RecallSQLiteExt)
+      - name: Verify SQLite extension (RecollectSQLiteExt)
         run: |
           julia --startup-file=no -e '
             using Pkg
             Pkg.activate(; temp=true)
             Pkg.develop(path=".")
             Pkg.add(["SQLite", "Test"])
-            using Recall, SQLite, Test
+            using Recollect, SQLite, Test
 
             @table struct CiItem
                 id::Id{CiItem}
@@ -51,8 +51,8 @@ jobs:
                 done::Bool = false
                 @index by_done (done)
             end
-            sc = Recall.Schema(CiItem)
-            b = Recall.sqlite_backend(":memory:", sc)
+            sc = Recollect.Schema(CiItem)
+            b = Recollect.sqlite_backend(":memory:", sc)
             @query auth=:public function ci_list(ctx::QueryCtx)::Vector{CiItem}
                 return query(ctx, CiItem, :by_done; eq=(false,), limit=10)
             end
@@ -66,20 +66,20 @@ jobs:
             @mutation auth=:public function ci_del(ctx::MutationCtx, id::Id{CiItem})::Nothing
                 return delete!(ctx, CiItem, id)
             end
-            fadd = Recall.get_function_def(Recall.default_registry(), :mutation, :ci_add)
-            ftog = Recall.get_function_def(Recall.default_registry(), :mutation, :ci_toggle)
-            fdel = Recall.get_function_def(Recall.default_registry(), :mutation, :ci_del)
-            flist = Recall.get_function_def(Recall.default_registry(), :query, :ci_list)
-            r1 = Recall.run_mutation(b, sc, fadd, "persisted-in-sqlite")
-            qr = Recall.run_query(b, sc, flist)
+            fadd = Recollect.get_function_def(Recollect.default_registry(), :mutation, :ci_add)
+            ftog = Recollect.get_function_def(Recollect.default_registry(), :mutation, :ci_toggle)
+            fdel = Recollect.get_function_def(Recollect.default_registry(), :mutation, :ci_del)
+            flist = Recollect.get_function_def(Recollect.default_registry(), :query, :ci_list)
+            r1 = Recollect.run_mutation(b, sc, fadd, "persisted-in-sqlite")
+            qr = Recollect.run_query(b, sc, flist)
             @test length(qr.result) == 1
             @test qr.result[1].title == "persisted-in-sqlite"
-            r2 = Recall.run_mutation(b, sc, ftog, r1.result.id)
+            r2 = Recollect.run_mutation(b, sc, ftog, r1.result.id)
             @test r2.result.done == true
-            @test isempty(Recall.run_query(b, sc, flist).result)
-            Recall.run_mutation(b, sc, fdel, r1.result.id)
-            @test Recall.backend_get(b, sc[CiItem], r1.result.id.val) === nothing
-            println("RecallSQLiteExt CI check passed!")
+            @test isempty(Recollect.run_query(b, sc, flist).result)
+            Recollect.run_mutation(b, sc, fdel, r1.result.id)
+            @test Recollect.backend_get(b, sc[CiItem], r1.result.id.val) === nothing
+            println("RecollectSQLiteExt CI check passed!")
           '
 
   extensions:
@@ -96,13 +96,13 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: recall
-          POSTGRES_PASSWORD: recall_ci_password
-          POSTGRES_DB: recall_test
+          POSTGRES_USER: recollect
+          POSTGRES_PASSWORD: recollect_ci_password
+          POSTGRES_DB: recollect_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U recall -d recall_test"
+          --health-cmd "pg_isready -U recollect -d recollect_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -114,17 +114,17 @@ jobs:
       - uses: julia-actions/cache@v2
       - name: Run full test suite (including Postgres 16 conformance)
         env:
-          RECALL_TEST_PG_DSN: postgresql://recall:recall_ci_password@127.0.0.1:5432/recall_test
+          RECOLLECT_TEST_PG_DSN: postgresql://recollect:recollect_ci_password@127.0.0.1:5432/recollect_test
         run: |
           julia --project=. -e 'using Pkg; Pkg.test()'
-      - name: Verify Postgres extension (RecallPostgresExt)
+      - name: Verify Postgres extension (RecollectPostgresExt)
         run: |
           julia --startup-file=no -e '
             using Pkg
             Pkg.activate(; temp=true)
             Pkg.develop(path=".")
             Pkg.add(["Postgres", "Test"])
-            using Recall, Postgres, Test
+            using Recollect, Postgres, Test
 
             @table struct PgItem
                 id::Id{PgItem}
@@ -132,11 +132,11 @@ jobs:
                 done::Bool = false
                 @index by_done (done)
             end
-            sc = Recall.Schema(PgItem)
-            dsn = "postgresql://recall:recall_ci_password@127.0.0.1:5432/recall_test"
+            sc = Recollect.Schema(PgItem)
+            dsn = "postgresql://recollect:recollect_ci_password@127.0.0.1:5432/recollect_test"
             # Conformance tests ran earlier in this job on the same database;
             # pass allow_destructive=true to drop prior conformance tables cleanly.
-            b = Recall.postgres_backend(dsn, sc; allow_destructive=true)
+            b = Recollect.postgres_backend(dsn, sc; allow_destructive=true)
 
             @query auth=:public function pg_list(ctx::QueryCtx; only_open::Bool=true)::Vector{PgItem}
                 return query(ctx, PgItem, :by_done; eq=(!only_open,), limit=10)
@@ -149,28 +149,28 @@ jobs:
                 return patch!(ctx, item; done=!item.done)
             end
 
-            reg = Recall.default_registry()
-            fadd = Recall.get_function_def(reg, :mutation, :pg_add)
-            ftog = Recall.get_function_def(reg, :mutation, :pg_toggle)
-            flist = Recall.get_function_def(reg, :query, :pg_list)
+            reg = Recollect.default_registry()
+            fadd = Recollect.get_function_def(reg, :mutation, :pg_add)
+            ftog = Recollect.get_function_def(reg, :mutation, :pg_toggle)
+            flist = Recollect.get_function_def(reg, :query, :pg_list)
 
-            r1 = Recall.run_mutation(b, sc, fadd, "persisted-in-postgres")
+            r1 = Recollect.run_mutation(b, sc, fadd, "persisted-in-postgres")
             @test r1.result.title == "persisted-in-postgres"
             @test r1.commit_ver >= 1
 
-            q1 = Recall.run_query(b, sc, flist)
+            q1 = Recollect.run_query(b, sc, flist)
             @test length(q1.result) == 1
             @test q1.result[1].id == r1.result.id
 
-            r2 = Recall.run_mutation(b, sc, ftog, r1.result.id)
+            r2 = Recollect.run_mutation(b, sc, ftog, r1.result.id)
             @test r2.result.done == true
 
-            q2 = Recall.run_query(b, sc, flist)
+            q2 = Recollect.run_query(b, sc, flist)
             @test isempty(q2.result)
 
-            changes = Recall.backend_changes_since(b, Int64(0))
+            changes = Recollect.backend_changes_since(b, Int64(0))
             @test length(changes) >= 2
-            println("RecallPostgresExt CI check passed! commit_ver=", Recall.backend_version(b))
+            println("RecollectPostgresExt CI check passed! commit_ver=", Recollect.backend_version(b))
           '
       - name: Verify WasmTarget and Therapy extensions
         run: |
@@ -179,31 +179,31 @@ jobs:
             Pkg.activate(; temp=true)
             Pkg.develop(path=".")
             Pkg.add(["WasmTarget", "Therapy", "Test"])
-            using Recall, WasmTarget, Therapy, Test
+            using Recollect, WasmTarget, Therapy, Test
 
-            @test Base.get_extension(Recall, :RecallWasmExt) !== nothing
-            @test Base.get_extension(Recall, :RecallTherapyExt) !== nothing
+            @test Base.get_extension(Recollect, :RecollectWasmExt) !== nothing
+            @test Base.get_extension(Recollect, :RecollectTherapyExt) !== nothing
 
             @table struct EdgeItem
                 id::Id{EdgeItem}
                 title::String
             end
-            sc = Recall.Schema(EdgeItem)
+            sc = Recollect.Schema(EdgeItem)
             edge_add(a::Int64, b::Int64)::Int64 = a + b
             out = mktempdir()
-            bundle = Recall.compile_edge_bundle(sc, [(:edge_add, edge_add, (Int64, Int64), "query", "public")], out)
+            bundle = Recollect.compile_edge_bundle(sc, [(:edge_add, edge_add, (Int64, Int64), "query", "public")], out)
             wasm = read(joinpath(out, "edge_add.wasm"))
             @test wasm[1:4] == UInt8[0x00, 0x61, 0x73, 0x6d]
-            @test isfile(joinpath(out, "recall.bundle.json"))
+            @test isfile(joinpath(out, "recollect.bundle.json"))
             @test bundle["format_version"] == 1
 
-            ext = Base.get_extension(Recall, :RecallTherapyExt)
-            js = ext.recall_client_js()
+            ext = Base.get_extension(Recollect, :RecollectTherapyExt)
+            js = ext.recollect_client_js()
             @test !isempty(js) && occursin("ModifyQuerySet", js)
-            b = Recall.MemoryBackend(sc)
-            rapp = Recall.RecallApp(b, sc)
-            app = Therapy.App(; title="Recall CI Test")
-            Recall.mount!(app, rapp)
+            b = Recollect.MemoryBackend(sc)
+            rapp = Recollect.RecollectApp(b, sc)
+            app = Therapy.App(; title="Recollect CI Test")
+            Recollect.mount!(app, rapp)
             @test !isempty(app.middleware)
-            println("RecallWasmExt & RecallTherapyExt CI checks passed!")
+            println("RecollectWasmExt & RecollectTherapyExt CI checks passed!")
           '

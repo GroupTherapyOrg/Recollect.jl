@@ -1,4 +1,4 @@
-# Recall.jl docs landing route (/)
+# Recollect.jl docs landing route (/)
 
 function Index()
     return Div(
@@ -17,7 +17,7 @@ function Index()
             ),
             P(
                 :class => "rc-lede max-w-2xl",
-                "Recall.jl brings Convex-style optimistic concurrency control, index-by-construction queries, snapshot-diff migrations, and live WebSocket subscriptions to native Julia structs. Write your schema and database functions once, test in memory, and deploy to SQLite, Postgres, or Cloudflare Durable Objects.",
+                "Recollect.jl brings Convex-style optimistic concurrency control, index-by-construction queries, snapshot-diff migrations, and live WebSocket subscriptions to native Julia structs. Write your schema and database functions once, test in memory, and deploy to SQLite, Postgres, or Cloudflare Durable Objects.",
             ),
             Div(
                 :class => "flex flex-wrap items-center gap-3 pt-1",
@@ -34,7 +34,7 @@ function Index()
                     active_class = "",
                 ),
                 A(
-                    :href => "https://snapshot.show/demos/recall",
+                    :href => "https://snapshot.show/demos/recollect",
                     :target => "_blank",
                     :rel => "noopener noreferrer",
                     :class => "rc-btn",
@@ -92,7 +92,7 @@ function Index()
                 H2(:class => "rc-h3 pt-1", "Snapshot-diff migrations"),
                 P(
                     :class => "rc-prose m-0",
-                    Code(:class => "rc-code", "Recall.plan"),
+                    Code(:class => "rc-code", "Recollect.plan"),
                     " classifies schema changes into ",
                     Code(:class => "rc-code", ":safe_expand"),
                     ", ",
@@ -102,7 +102,7 @@ function Index()
                     ". ",
                     Code(:class => "rc-code", "migrate!"),
                     " fails closed on unsafe ops and persists ",
-                    Code(:class => "rc-code", "_recall_migrations"),
+                    Code(:class => "rc-code", "_recollect_migrations"),
                     " across restarts.",
                 ),
             ),
@@ -112,7 +112,7 @@ function Index()
                 H2(:class => "rc-h3 pt-1", "Pluggable backends & Therapy islands"),
                 P(
                     :class => "rc-prose m-0",
-                    "Core Recall.jl has zero binary artifacts and zero HTTP.jl lock-in. Load ",
+                    "Core Recollect.jl has zero binary artifacts and zero HTTP.jl lock-in. Load ",
                     Code(:class => "rc-code", "SQLite"),
                     ", ",
                     Code(:class => "rc-code", "Postgres"),
@@ -127,7 +127,7 @@ function Index()
         Section(
             :class => "space-y-4",
             H2(:class => "rc-h2", "One Schema, Every Layer"),
-            CodeBlock("""using Recall
+            CodeBlock("""using Recollect
 
 @table struct Task
     id::Id{Task}
@@ -164,7 +164,7 @@ end"""),
                     ),
                 ),
                 A(
-                    :href => "https://snapshot.show/demos/recall",
+                    :href => "https://snapshot.show/demos/recollect",
                     :target => "_blank",
                     :rel => "noopener noreferrer",
                     :class => "rc-btn rc-btn-primary shrink-0",
@@ -175,7 +175,7 @@ end"""),
                 :class => "bg-[var(--stage-bg)] p-4",
                 Img(
                     :src => docs_href("/assets/demo-task-tracker.png"),
-                    :alt => "Recall.jl live task tracker demo synced with Cloudflare SQLite Durable Object",
+                    :alt => "Recollect.jl live task tracker demo synced with Cloudflare SQLite Durable Object",
                     :class => "w-full rounded-lg border border-[var(--hairline)]",
                 ),
             ),

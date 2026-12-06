@@ -4,7 +4,7 @@
 # declared-index range queries, unique & foreign-key constraint enforcement,
 # and pre∪post changelog tracking for instant local testing and reference checks.
 
-mutable struct MemoryBackend <: AbstractRecallBackend
+mutable struct MemoryBackend <: AbstractRecollectBackend
     lock::ReentrantLock
     version::Int64
     min_retained_seq::Int64
@@ -330,7 +330,7 @@ function _check_unique_constraints(td::TableDef, tbl::Dict{String, Dict{String, 
             other_id == id && continue
             other_tuple = Tuple(Base.get(other_row, String(c), nothing) for c in ix.columns)
             if other_tuple == cand_tuple
-                throw(RecallError(:unique_violation, "Unique constraint `$(ix.name)` violated on `$(td.name)`"; status = 409))
+                throw(RecollectError(:unique_violation, "Unique constraint `$(ix.name)` violated on `$(td.name)`"; status = 409))
             end
         end
     end
@@ -345,12 +345,12 @@ function _check_row_constraints(
     for col in td.columns
         v = Base.get(row, String(col.name), nothing)
         if !col.nullable && (v === nothing || v === missing)
-            throw(RecallError(:constraint_violation, "NOT NULL constraint failed: $(td.name).$(col.name)"; status = 400))
+            throw(RecollectError(:constraint_violation, "NOT NULL constraint failed: $(td.name).$(col.name)"; status = 400))
         end
         if col.fk_table !== nothing && col.name !== :id && v !== nothing && v !== missing
             parent_tbl = Base.get(staged, col.fk_table, nothing)
             if parent_tbl === nothing || !haskey(parent_tbl, String(v))
-                throw(RecallError(:foreign_key_violation, "FOREIGN KEY constraint failed: $(td.name).$(col.name) -> $(col.fk_table).id"; status = 409))
+                throw(RecollectError(:foreign_key_violation, "FOREIGN KEY constraint failed: $(td.name).$(col.name) -> $(col.fk_table).id"; status = 409))
             end
         end
     end
@@ -371,7 +371,7 @@ function _check_delete_fk_constraints(
                 (other_td.name == td.name && cid == id) && continue
                 v = Base.get(crow, String(col.name), nothing)
                 if v !== nothing && String(v) == id
-                    throw(RecallError(:foreign_key_violation, "FOREIGN KEY constraint failed: $(other_td.name).$(col.name) references $(td.name)($id)"; status = 409))
+                    throw(RecollectError(:foreign_key_violation, "FOREIGN KEY constraint failed: $(other_td.name).$(col.name) references $(td.name)($id)"; status = 409))
                 end
             end
         end
@@ -413,14 +413,14 @@ function backend_commit_occ(
             end
             pre = Base.get(tbl, op.id, nothing)
             if op.kind === :insert
-                pre !== nothing && throw(RecallError(:conflict, "Duplicate primary key $(op.id) in $(op.table)"; status = 409))
+                pre !== nothing && throw(RecollectError(:conflict, "Duplicate primary key $(op.id) in $(op.table)"; status = 409))
                 row = deepcopy(op.data)
                 _check_row_constraints(td, schema, staged, row)
                 _check_unique_constraints(td, tbl, op.id, row)
                 tbl[op.id] = row
                 push!(changes, ChangeRecord(next_ver, op.table, op.id, nothing, deepcopy(row)))
             elseif op.kind === :patch
-                pre === nothing && throw(RecallError(:not_found, "Row $(op.id) not found in $(op.table)"; status = 404))
+                pre === nothing && throw(RecollectError(:not_found, "Row $(op.id) not found in $(op.table)"; status = 404))
                 row = deepcopy(pre)
                 for (k, v) in op.data
                     row[k] = v

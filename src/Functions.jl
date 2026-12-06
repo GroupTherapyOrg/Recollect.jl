@@ -59,7 +59,7 @@ function register_function!(reg::FunctionRegistry, def::FunctionDef)::FunctionDe
     elseif def.kind === :action
         reg.actions[def.name] = def
     else
-        throw(ArgumentError("Unknown Recall function kind: $(def.kind)"))
+        throw(ArgumentError("Unknown Recollect function kind: $(def.kind)"))
     end
     return def
 end
@@ -153,9 +153,9 @@ function _build_fn_macro(kind::Symbol, src::LineNumberNode, args...)
     sline = Int(src.line)
     return quote
         $(esc(fn_ex))
-        Recall.register_function!(
-            Recall.default_registry(),
-            Recall.FunctionDef(
+        Recollect.register_function!(
+            Recollect.default_registry(),
+            Recollect.FunctionDef(
                 $(QuoteNode(fname)),
                 $(QuoteNode(kind)),
                 $(esc(fname)),
@@ -178,7 +178,7 @@ end
 """
     @query [auth = :required | :public] function my_query(ctx::QueryCtx, ...)::ReturnType ... end
 
-Register a read-only, reactive Recall query. Auth is fail-closed (`:required`) by default.
+Register a read-only, reactive Recollect query. Auth is fail-closed (`:required`) by default.
 """
 macro query(args...)
     return _build_fn_macro(:query, __source__, args...)
@@ -187,7 +187,7 @@ end
 """
     @mutation [auth = :required | :public] function my_mutation(ctx::MutationCtx, ...)::ReturnType ... end
 
-Register an atomic, serializable OCC Recall mutation (pure of external I/O).
+Register an atomic, serializable OCC Recollect mutation (pure of external I/O).
 """
 macro mutation(args...)
     return _build_fn_macro(:mutation, __source__, args...)
@@ -205,7 +205,7 @@ end
 
 """Execute a registered `@query` with read-set tracking and auth enforcement."""
 function run_query(
-    backend::AbstractRecallBackend,
+    backend::AbstractRecollectBackend,
     schema::Schema,
     fdef::FunctionDef,
     args...;
@@ -213,10 +213,10 @@ function run_query(
     max_rows_read::Int = 5000,
     kwargs...,
 )
-    fdef.kind === :query || throw(RecallError(:wrong_function_kind, "`$(fdef.name)` is not a @query"))
-    is_auth_expired(auth) && throw(RecallError(:auth_expired, "Authentication token expired"; status = 401))
+    fdef.kind === :query || throw(RecollectError(:wrong_function_kind, "`$(fdef.name)` is not a @query"))
+    is_auth_expired(auth) && throw(RecollectError(:auth_expired, "Authentication token expired"; status = 401))
     if fdef.auth === :required && auth === nothing
-        throw(RecallError(:unauthenticated, "Query `$(fdef.name)` requires authentication"; status = 401))
+        throw(RecollectError(:unauthenticated, "Query `$(fdef.name)` requires authentication"; status = 401))
     end
     return backend_with_snapshot(backend) do ver
         ctx = QueryCtx(backend, schema, auth, ver, now_utc_ms(), ReadSet(), 0, max_rows_read)
@@ -226,7 +226,7 @@ function run_query(
 end
 
 function run_query(
-    backend::AbstractRecallBackend,
+    backend::AbstractRecollectBackend,
     schema::Schema,
     fn::Function,
     args...;
@@ -251,7 +251,7 @@ runs against a snapshot, buffers writes, and commits atomically via `backend_com
 with automatic bounded retry on `OccConflictError`.
 """
 function run_mutation(
-    backend::AbstractRecallBackend,
+    backend::AbstractRecollectBackend,
     schema::Schema,
     fdef::FunctionDef,
     args...;
@@ -262,10 +262,10 @@ function run_mutation(
     max_row_bytes::Int = 32 * 1024,
     kwargs...,
 )
-    fdef.kind === :mutation || throw(RecallError(:wrong_function_kind, "`$(fdef.name)` is not a @mutation"))
-    is_auth_expired(auth) && throw(RecallError(:auth_expired, "Authentication token expired"; status = 401))
+    fdef.kind === :mutation || throw(RecollectError(:wrong_function_kind, "`$(fdef.name)` is not a @mutation"))
+    is_auth_expired(auth) && throw(RecollectError(:auth_expired, "Authentication token expired"; status = 401))
     if fdef.auth === :required && auth === nothing
-        throw(RecallError(:unauthenticated, "Mutation `$(fdef.name)` requires authentication"; status = 401))
+        throw(RecollectError(:unauthenticated, "Mutation `$(fdef.name)` requires authentication"; status = 401))
     end
     for attempt in 1:max_retries
         ver, ctx, res = backend_with_snapshot(backend) do snap_ver
@@ -296,11 +296,11 @@ function run_mutation(
             rethrow(e)
         end
     end
-    throw(RecallError(:occ_conflict, "Mutation `$(fdef.name)` exceeded $max_retries OCC retries"; status = 409))
+    throw(RecollectError(:occ_conflict, "Mutation `$(fdef.name)` exceeded $max_retries OCC retries"; status = 409))
 end
 
 function run_mutation(
-    backend::AbstractRecallBackend,
+    backend::AbstractRecollectBackend,
     schema::Schema,
     fn::Function,
     args...;
@@ -327,7 +327,7 @@ end
 
 """Execute a registered `@action`."""
 function run_action(
-    backend::AbstractRecallBackend,
+    backend::AbstractRecollectBackend,
     schema::Schema,
     fdef::FunctionDef,
     args...;
@@ -336,17 +336,17 @@ function run_action(
     broker::Any = nothing,
     kwargs...,
 )
-    fdef.kind === :action || throw(RecallError(:wrong_function_kind, "`$(fdef.name)` is not an @action"))
-    is_auth_expired(auth) && throw(RecallError(:auth_expired, "Authentication token expired"; status = 401))
+    fdef.kind === :action || throw(RecollectError(:wrong_function_kind, "`$(fdef.name)` is not an @action"))
+    is_auth_expired(auth) && throw(RecollectError(:auth_expired, "Authentication token expired"; status = 401))
     if fdef.auth === :required && auth === nothing
-        throw(RecallError(:unauthenticated, "Action `$(fdef.name)` requires authentication"; status = 401))
+        throw(RecollectError(:unauthenticated, "Action `$(fdef.name)` requires authentication"; status = 401))
     end
     ctx = ActionCtx(backend, schema, auth, registry, broker)
     return fdef.fn(ctx, args...; kwargs...)
 end
 
 function run_action(
-    backend::AbstractRecallBackend,
+    backend::AbstractRecollectBackend,
     schema::Schema,
     fn::Function,
     args...;
@@ -361,6 +361,6 @@ end
 
 function get_function_def(reg::FunctionRegistry, kind::Symbol, name::Symbol)::FunctionDef
     dict = kind === :query ? reg.queries : (kind === :mutation ? reg.mutations : reg.actions)
-    haskey(dict, name) || throw(RecallError(:unknown_function, "Unknown Recall @$kind `$name`"; status = 404))
+    haskey(dict, name) || throw(RecollectError(:unknown_function, "Unknown Recollect @$kind `$name`"; status = 404))
     return dict[name]
 end

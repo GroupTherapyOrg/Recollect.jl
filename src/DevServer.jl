@@ -1,6 +1,6 @@
 # DevServer.jl — Agent-first JSON introspection & RPC dispatch (mirroring Therapy's /_therapy/status)
 
-mutable struct RecallApp{B <: AbstractRecallBackend}
+mutable struct RecollectApp{B <: AbstractRecollectBackend}
     backend::B
     schema::Schema
     registry::FunctionRegistry
@@ -12,27 +12,27 @@ mutable struct RecallApp{B <: AbstractRecallBackend}
     max_row_bytes::Int
 end
 
-function RecallApp(
+function RecollectApp(
     backend::B,
     schema::Schema;
     registry::FunctionRegistry = default_registry(),
     target::Symbol = :edge,
-    migrations_dir::AbstractString = "recall/migrations",
+    migrations_dir::AbstractString = "recollect/migrations",
     max_rpc_body_bytes::Int = 1_048_576,
     max_row_bytes::Int = 32 * 1024,
-) where {B <: AbstractRecallBackend}
+) where {B <: AbstractRecollectBackend}
     broker = SyncBroker(backend, schema; registry = registry)
-    return RecallApp{B}(backend, schema, registry, broker, target, String(migrations_dir), nothing, max_rpc_body_bytes, max_row_bytes)
+    return RecollectApp{B}(backend, schema, registry, broker, target, String(migrations_dir), nothing, max_rpc_body_bytes, max_row_bytes)
 end
 
-"""Clear sticky `last_error` on a `RecallApp` after investigating an internal 500 error."""
-function clear_error!(app::RecallApp)::Nothing
+"""Clear sticky `last_error` on a `RecollectApp` after investigating an internal 500 error."""
+function clear_error!(app::RecollectApp)::Nothing
     app.last_error = nothing
     return nothing
 end
 
-"""Machine-readable status payload for `GET /_recall/status` (coding agents & dev overlay)."""
-function status_payload(app::RecallApp)::Dict{String, Any}
+"""Machine-readable status payload for `GET /_recollect/status` (coding agents & dev overlay)."""
+function status_payload(app::RecollectApp)::Dict{String, Any}
     v = verify(app.schema; target = app.target)
     return Dict{String, Any}(
         "ok" => v["ok"] && app.last_error === nothing,
@@ -49,9 +49,9 @@ function status_payload(app::RecallApp)::Dict{String, Any}
     )
 end
 
-"""Handle a JSON RPC request (`POST /_recall/rpc`) returning `(status::Int, body::Dict)`."""
+"""Handle a JSON RPC request (`POST /_recollect/rpc`) returning `(status::Int, body::Dict)`."""
 function handle_rpc_request(
-    app::RecallApp,
+    app::RecollectApp,
     payload::AbstractDict;
     auth::Union{Nothing, AuthContext} = nothing,
     dev_mode::Bool = false,
@@ -72,10 +72,10 @@ function handle_rpc_request(
 
     try
         if is_auth_expired(auth)
-            throw(RecallError(:auth_expired, "Authentication token expired"; status = 401))
+            throw(RecollectError(:auth_expired, "Authentication token expired"; status = 401))
         end
         fdef = _lookup_function_by_name(app.registry, kind, raw_fname)
-        fdef.auth === :internal && throw(RecallError(:forbidden, "Internal function `$(fdef.name)` cannot be invoked over RPC"; status = 403))
+        fdef.auth === :internal && throw(RecollectError(:forbidden, "Internal function `$(fdef.name)` cannot be invoked over RPC"; status = 403))
         coerced_args = _coerce_call_args(fdef, raw_args)
         coerced_kw = _extract_whitelisted_kwargs(fdef, raw_kwargs)
         if kind === :query
@@ -104,7 +104,7 @@ function handle_rpc_request(
             ))
         end
     catch e
-        if e isa RecallError
+        if e isa RecollectError
             return (e.status, Dict{String, Any}("ok" => false, "errorCode" => String(e.code), "errorMessage" => e.message))
         end
         app.last_error = Dict{String, Any}("message" => sprint(showerror, e), "function" => raw_fname)

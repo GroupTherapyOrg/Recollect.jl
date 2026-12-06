@@ -1,17 +1,17 @@
 # Schema.jl — Declarative pure-Julia table & index schema definitions
 #
 # Ported from Convex (`defineSchema` / `defineTable`) + Drizzle (SQL-honest columns/indexes).
-# Pluto-safe: schemas are composed explicitly via `Recall.Schema(User, Task)` rather
+# Pluto-safe: schemas are composed explicitly via `Recollect.Schema(User, Task)` rather
 # than relying on a fragile process-global mutable table registry.
 
 const _IDENT_RE = r"^[a-z][a-z0-9_]{0,62}$"
-const _RESERVED_PREFIXES = ("_recall_", "sqlite_", "_cf_")
+const _RESERVED_PREFIXES = ("_recollect_", "sqlite_", "_cf_")
 
 function _validate_ident(name::AbstractString, kind::AbstractString)::String
     s = String(name)
     occursin(_IDENT_RE, s) || throw(ArgumentError("Invalid $kind identifier `$s`: must match `^[a-z][a-z0-9_]{0,62}\$`"))
     for p in _RESERVED_PREFIXES
-        startswith(s, p) && throw(ArgumentError("Reserved $kind identifier `$s`: prefix `$p` is reserved by Recall"))
+        startswith(s, p) && throw(ArgumentError("Reserved $kind identifier `$s`: prefix `$p` is reserved by Recollect"))
     end
     return s
 end
@@ -67,7 +67,7 @@ Base.getindex(s::Schema, name::AbstractString) = s.by_name[String(name)]
 
 """Overloaded per `@table struct T` to return its `TableDef` (zero global mutable state!)."""
 function table_def(::Type{T}) where {T}
-    error("Type $T is not a Recall `@table` struct")
+    error("Type $T is not a Recollect `@table` struct")
 end
 
 function _camel_to_snake(s::AbstractString)::String
@@ -118,7 +118,7 @@ function _classify_column_type(::Type{T}) where {T}
     elseif inner === Vector{UInt8}
         return ("bytes", nullable, nothing)
     else
-        throw(ArgumentError("Unsupported Recall column type `$T`. Supported: Id{T}, EpochMs, Int32, Int64, Float64, Bool, String, @enum, JSONValue{T}, Vector{UInt8}, or Union{..., Nothing}."))
+        throw(ArgumentError("Unsupported Recollect column type `$T`. Supported: Id{T}, EpochMs, Int32, Int64, Float64, Bool, String, @enum, JSONValue{T}, Vector{UInt8}, or Union{..., Nothing}."))
     end
 end
 
@@ -181,7 +181,7 @@ end
 """
     @table struct MyTable ... end
 
-Declare a strongly-typed Recall database table with optional default field values,
+Declare a strongly-typed Recollect database table with optional default field values,
 `@index name (col1, col2)` declarations, and `@unique name (col1,)` constraints.
 The first field must be `id::Id{MyTable}`.
 """
@@ -206,7 +206,7 @@ macro table(ex)
                 idx_name = stmt.args[3]
                 cols = _extract_index_cols(stmt.args[4])
                 _validate_ident(String(idx_name), "index")
-                push!(idx_specs, :(Recall.IndexDef($(QuoteNode(idx_name)), $cols, $is_unique)))
+                push!(idx_specs, :(Recollect.IndexDef($(QuoteNode(idx_name)), $cols, $is_unique)))
                 continue
             end
         end
@@ -243,7 +243,7 @@ macro table(ex)
             # Evaluate constant default at definition time for literals, enums, and pure literal-wrapped
             # constructors (Int32(0), Int64(0), Float64(0.0), EpochMs(0)); dynamic calls like now_utc_ms() stay runtime-only.
             if _is_pure_const_default_expr(def_ex)
-                :(Recall._format_const_default($(esc(def_ex))))
+                :(Recollect._format_const_default($(esc(def_ex))))
             else
                 :(nothing)
             end
@@ -251,9 +251,9 @@ macro table(ex)
             :(nothing)
         end
         push!(col_def_exprs, quote
-            let (_tag, _null, _fk) = Recall._classify_column_type($(esc(ftype)))
+            let (_tag, _null, _fk) = Recollect._classify_column_type($(esc(ftype)))
                 _real_fk = $(QuoteNode(fname)) === :id ? nothing : _fk
-                Recall.ColumnDef($(QuoteNode(fname)), $(esc(ftype)), _tag, _null, $has_def, $def_const_ex, $def_fn_ex, _real_fk)
+                Recollect.ColumnDef($(QuoteNode(fname)), $(esc(ftype)), _tag, _null, $has_def, $def_const_ex, $def_fn_ex, _real_fk)
             end
         end)
     end
@@ -264,7 +264,7 @@ macro table(ex)
     for (fname, ftype, has_def, def_ex) in col_specs
         push!(pos_args, fname)
         if fname === :id
-            push!(kw_args, Expr(:kw, :($(fname)::$(esc(ftype))), :(Recall.new_id($(esc(tname_sym))))))
+            push!(kw_args, Expr(:kw, :($(fname)::$(esc(ftype))), :(Recollect.new_id($(esc(tname_sym))))))
         elseif has_def
             push!(kw_args, Expr(:kw, :($(fname)::$(esc(ftype))), esc(def_ex)))
         else
@@ -279,14 +279,14 @@ macro table(ex)
     return quote
         $(esc(clean_struct))
         $kw_ctor
-        const $(esc(Symbol("_RECALL_TABLE_DEF_", tname_sym))) = Recall.TableDef(
+        const $(esc(Symbol("_RECOLLECT_TABLE_DEF_", tname_sym))) = Recollect.TableDef(
             $(esc(tname_sym)),
             $sql_table,
-            Recall.ColumnDef[$(col_def_exprs...)],
-            Recall.IndexDef[$(idx_specs...)],
+            Recollect.ColumnDef[$(col_def_exprs...)],
+            Recollect.IndexDef[$(idx_specs...)],
         )
-        Recall.table_def(::Type{$(esc(tname_sym))}) = $(esc(Symbol("_RECALL_TABLE_DEF_", tname_sym)))
-        Recall._is_recall_table(::Type{$(esc(tname_sym))}) = true
+        Recollect.table_def(::Type{$(esc(tname_sym))}) = $(esc(Symbol("_RECOLLECT_TABLE_DEF_", tname_sym)))
+        Recollect._is_recollect_table(::Type{$(esc(tname_sym))}) = true
         $(esc(tname_sym))
     end
 end

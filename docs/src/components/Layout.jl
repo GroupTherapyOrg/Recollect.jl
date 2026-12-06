@@ -19,12 +19,12 @@ const _RC_NAV_ITEMS = [
     ("/api/", "API"),
 ]
 
-function RecallWordmark()
+function RecollectWordmark()
     return NavLink(
         docs_href("/"),
         RawHtml(
             _RC_BRAND_SVG *
-                """<span>Recall<span style="color:var(--jl-dot)">.</span><span style="color:var(--jl-j)">j</span><span style="color:var(--jl-l)">l</span></span>""",
+                """<span>Recollect<span style="color:var(--jl-dot)">.</span><span style="color:var(--jl-j)">j</span><span style="color:var(--jl-l)">l</span></span>""",
         );
         class = "inline-flex items-center gap-2.5 text-[1.0625rem] font-semibold tracking-tight text-[var(--text)] hover:opacity-85 transition-opacity no-underline",
         active_class = "",
@@ -38,7 +38,7 @@ function Layout(content)
             :class => "sticky top-0 z-40 h-16 rc-header",
             Div(
                 :class => "max-w-6xl mx-auto h-full px-5 sm:px-8 flex items-center justify-between gap-4",
-                RecallWordmark(),
+                RecollectWordmark(),
                 Div(
                     :class => "flex items-center gap-1 sm:gap-2",
                     Nav(
@@ -60,7 +60,7 @@ function Layout(content)
                         :class => "hidden lg:inline-block rc-nav-divider",
                     ),
                     A(
-                        :href => "https://snapshot.show/demos/recall",
+                        :href => "https://snapshot.show/demos/recollect",
                         :target => "_blank",
                         :rel => "noopener noreferrer",
                         :class => "hidden lg:inline-flex rc-nav-ext-pill mr-1",
@@ -68,10 +68,10 @@ function Layout(content)
                         Span(Symbol("aria-hidden") => "true", "↗"),
                     ),
                     A(
-                        :href => "https://github.com/GroupTherapyOrg/Recall.jl",
+                        :href => "https://github.com/GroupTherapyOrg/Recollect.jl",
                         :target => "_blank",
                         :rel => "noopener noreferrer",
-                        Symbol("aria-label") => "Recall.jl on GitHub",
+                        Symbol("aria-label") => "Recollect.jl on GitHub",
                         :class => "rc-icon-btn",
                         RawHtml(_RC_GITHUB_SVG),
                     ),
@@ -98,7 +98,7 @@ function Layout(content)
                             ]...,
                             Div(:class => "my-1 border-t border-[var(--hairline)]"),
                             A(
-                                :href => "https://snapshot.show/demos/recall",
+                                :href => "https://snapshot.show/demos/recollect",
                                 :target => "_blank",
                                 :rel => "noopener noreferrer",
                                 :class => "rc-nav-ext-pill w-full justify-between",

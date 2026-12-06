@@ -18,7 +18,7 @@ mutable struct QuerySubscription
     last_ver::Int64
 end
 
-mutable struct SyncBroker{B <: AbstractRecallBackend}
+mutable struct SyncBroker{B <: AbstractRecollectBackend}
     backend::B
     schema::Schema
     registry::FunctionRegistry
@@ -38,7 +38,7 @@ function SyncBroker(
     backend::B,
     schema::Schema;
     registry::FunctionRegistry = default_registry(),
-) where {B <: AbstractRecallBackend}
+) where {B <: AbstractRecollectBackend}
     return SyncBroker{B}(
         backend,
         schema,
@@ -154,7 +154,7 @@ function _serialize_query_result(val)
             "next_cursor" => val.next_cursor,
             "has_more" => val.has_more,
         )
-    elseif _is_recall_table(typeof(val))
+    elseif _is_recollect_table(typeof(val))
         return row_to_wire(val)
     elseif val isa Id
         return val.val
@@ -202,11 +202,11 @@ function _lookup_function_by_name(reg::FunctionRegistry, kind::Symbol, raw_name:
     for (k, fdef) in dict
         String(k) == raw_name && return fdef
     end
-    throw(RecallError(:unknown_function, "Unknown Recall @$kind `$raw_name`"; status = 404))
+    throw(RecollectError(:unknown_function, "Unknown Recollect @$kind `$raw_name`"; status = 404))
 end
 
 function _extract_whitelisted_kwargs(fdef::FunctionDef, raw_kwargs)::Dict{Symbol, Any}
-    raw_kwargs isa AbstractDict || throw(RecallError(:invalid_kwargs, "kwargs must be a JSON object"; status = 400))
+    raw_kwargs isa AbstractDict || throw(RecollectError(:invalid_kwargs, "kwargs must be a JSON object"; status = 400))
     isempty(raw_kwargs) && return Dict{Symbol, Any}()
     allowed = Dict{String, Tuple{Symbol, Type}}()
     for i in eachindex(fdef.kwarg_names)
@@ -218,7 +218,7 @@ function _extract_whitelisted_kwargs(fdef::FunctionDef, raw_kwargs)::Dict{Symbol
     for (k, v) in raw_kwargs
         kstr = String(k)
         entry = Base.get(allowed, kstr, nothing)
-        entry === nothing && throw(RecallError(:unknown_kwarg, "Unknown keyword argument `$kstr` for `$(fdef.name)`"; status = 400))
+        entry === nothing && throw(RecollectError(:unknown_kwarg, "Unknown keyword argument `$kstr` for `$(fdef.name)`"; status = 400))
         ksym, T = entry
         out[ksym] = T === Any ? v : lift_value(T, v)
     end
@@ -226,7 +226,7 @@ function _extract_whitelisted_kwargs(fdef::FunctionDef, raw_kwargs)::Dict{Symbol
 end
 
 function _coerce_call_args(arg_types::Vector{Type}, raw_args)::Vector{Any}
-    raw_args isa AbstractVector || throw(RecallError(:invalid_args, "args must be a JSON array"; status = 400))
+    raw_args isa AbstractVector || throw(RecollectError(:invalid_args, "args must be a JSON array"; status = 400))
     out = Vector{Any}(undef, length(raw_args))
     for i in eachindex(raw_args)
         T = i <= length(arg_types) ? arg_types[i] : Any
@@ -236,7 +236,7 @@ function _coerce_call_args(arg_types::Vector{Type}, raw_args)::Vector{Any}
 end
 
 function _coerce_call_args(fdef::FunctionDef, raw_args)::Vector{Any}
-    raw_args isa AbstractVector || throw(RecallError(:invalid_args, "args must be a JSON array"; status = 400))
+    raw_args isa AbstractVector || throw(RecollectError(:invalid_args, "args must be a JSON array"; status = 400))
     n = length(raw_args)
     if n < fdef.min_pos_args || n > fdef.max_pos_args
         expected = if fdef.min_pos_args == fdef.max_pos_args
@@ -246,7 +246,7 @@ function _coerce_call_args(fdef::FunctionDef, raw_args)::Vector{Any}
         else
             "$(fdef.min_pos_args)..$(fdef.max_pos_args)"
         end
-        throw(RecallError(:invalid_args, "Function `$(fdef.name)` expects $expected positional argument(s), got $n"; status = 400))
+        throw(RecollectError(:invalid_args, "Function `$(fdef.name)` expects $expected positional argument(s), got $n"; status = 400))
     end
     return _coerce_call_args(fdef.arg_types, raw_args)
 end
@@ -319,14 +319,14 @@ function handle_sync_message!(
                 raw_kwargs = Base.get(m, "kwargs", Dict{String, Any}())
                 try
                     fdef = _lookup_function_by_name(broker.registry, :query, raw_qname)
-                    fdef.auth === :internal && throw(RecallError(:forbidden, "Internal query `$(fdef.name)` cannot be subscribed externally"; status = 403))
+                    fdef.auth === :internal && throw(RecollectError(:forbidden, "Internal query `$(fdef.name)` cannot be subscribed externally"; status = 403))
                     coerced_args = _coerce_call_args(fdef, raw_args)
                     coerced_kw = _extract_whitelisted_kwargs(fdef, raw_kwargs)
                     cur_count = lock(broker.lock) do
                         csubs = Base.get(broker.subs, cid, nothing)
                         csubs === nothing ? 0 : (haskey(csubs, sid) ? length(csubs) - 1 : length(csubs))
                     end
-                    cur_count >= max_subs_per_client && throw(RecallError(:too_many_subscriptions, "Exceeded max subscriptions ($max_subs_per_client)"; status = 429))
+                    cur_count >= max_subs_per_client && throw(RecollectError(:too_many_subscriptions, "Exceeded max subscriptions ($max_subs_per_client)"; status = 429))
                     qr = run_query(broker.backend, broker.schema, fdef, coerced_args...; auth = auth, coerced_kw...)
                     wire_val = _serialize_query_result(qr.result)
                     val_hash = bytes2hex(SHA.sha256(_canonical_json(wire_val)))
@@ -340,8 +340,8 @@ function handle_sync_message!(
                     end
                     push!(updates, Dict{String, Any}("type" => "QueryUpdated", "queryId" => sid, "value" => wire_val))
                 catch e
-                    err_code = e isa RecallError ? String(e.code) : "internal_error"
-                    err_msg = e isa RecallError ? e.message : (dev_mode ? sprint(showerror, e) : "Internal server error")
+                    err_code = e isa RecollectError ? String(e.code) : "internal_error"
+                    err_msg = e isa RecollectError ? e.message : (dev_mode ? sprint(showerror, e) : "Internal server error")
                     push!(updates, Dict{String, Any}("type" => "QueryFailed", "queryId" => sid, "errorCode" => err_code, "errorMessage" => err_msg))
                 end
             end
@@ -359,7 +359,7 @@ function handle_sync_message!(
         raw_kwargs = Base.get(msg, "kwargs", Dict{String, Any}())
         try
             fdef = _lookup_function_by_name(broker.registry, :mutation, raw_mname)
-            fdef.auth === :internal && throw(RecallError(:forbidden, "Internal mutation `$(fdef.name)` cannot be invoked externally"; status = 403))
+            fdef.auth === :internal && throw(RecollectError(:forbidden, "Internal mutation `$(fdef.name)` cannot be invoked externally"; status = 403))
             coerced_args = _coerce_call_args(fdef, raw_args)
             coerced_kw = _extract_whitelisted_kwargs(fdef, raw_kwargs)
             mr = run_mutation(broker.backend, broker.schema, fdef, coerced_args...; auth = auth, max_row_bytes = max_row_bytes, coerced_kw...)
@@ -375,8 +375,8 @@ function handle_sync_message!(
                 "result" => _serialize_query_result(mr.result),
             )
         catch e
-            err_code = e isa RecallError ? String(e.code) : "internal_error"
-            err_msg = e isa RecallError ? e.message : (dev_mode ? sprint(showerror, e) : "Internal server error")
+            err_code = e isa RecollectError ? String(e.code) : "internal_error"
+            err_msg = e isa RecollectError ? e.message : (dev_mode ? sprint(showerror, e) : "Internal server error")
             return Dict{String, Any}(
                 "type" => "MutationResponse",
                 "requestId" => req_id,
@@ -433,8 +433,8 @@ function broadcast_changes!(broker::SyncBroker, changes::Vector{ChangeRecord}, c
                 val_hash = bytes2hex(SHA.sha256(_canonical_json(wire_val)))
                 (ok = true, wire_val = wire_val, val_hash = val_hash, read_set = qr.read_set, ver = qr.snapshot_ver)
             catch e
-                err_code = e isa RecallError ? String(e.code) : "query_failed"
-                err_msg = e isa RecallError ? e.message : "Query re-evaluation failed"
+                err_code = e isa RecollectError ? String(e.code) : "query_failed"
+                err_msg = e isa RecollectError ? e.message : "Query re-evaluation failed"
                 (ok = false, err_code = err_code, err_msg = err_msg)
             end
         end

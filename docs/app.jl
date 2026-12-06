@@ -1,26 +1,26 @@
 #!/usr/bin/env julia
-# Recall.jl Documentation Site
+# Recollect.jl Documentation Site
 #
-# Usage (from Recall.jl root directory, Julia 1.12 or 1.13):
+# Usage (from Recollect.jl root directory, Julia 1.12 or 1.13):
 #   julia --project=docs docs/app.jl dev                 # Development server with HMR
 #   julia --project=docs docs/app.jl build               # Build static site to docs/dist
 #   julia --project=docs docs/app.jl preview --port 4178 # Serve built docs/dist locally over HTTP
 #
-# Built with Therapy.jl, WasmTarget.jl, and Recall.jl.
+# Built with Therapy.jl, WasmTarget.jl, and Recollect.jl.
 
 if !haskey(ENV, "JULIA_PROJECT")
     using Pkg
     Pkg.activate(@__DIR__)
 end
 
-using Recall
+using Recollect
 using Therapy
 
 cd(@__DIR__)
 
 const IS_BUILD = !isempty(ARGS) && ARGS[1] == "build"
 const IS_BUILT_MODE = !isempty(ARGS) && ARGS[1] in ("build", "preview")
-ENV["THERAPY_BASE"] = get(ENV, "THERAPY_BASE", IS_BUILT_MODE ? "/Recall.jl" : "")
+ENV["THERAPY_BASE"] = get(ENV, "THERAPY_BASE", IS_BUILT_MODE ? "/Recollect.jl" : "")
 
 function _svg_data_uri(path::AbstractString)::String
     raw = strip(read(path, String))
@@ -37,14 +37,14 @@ function _svg_data_uri(path::AbstractString)::String
     return "data:image/svg+xml," * encoded
 end
 
-const DOCS_FAVICON = _svg_data_uri(joinpath(@__DIR__, "assets", "recall.svg"))
+const DOCS_FAVICON = _svg_data_uri(joinpath(@__DIR__, "assets", "recollect.svg"))
 
 const DOCS_HEAD_EXTRA = """<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">"""
 
 app = App(
     routes_dir = "src/routes",
     components_dir = "src/components",
-    title = "Recall.jl",
+    title = "Recollect.jl",
     output_dir = "dist",
     base_path = ENV["THERAPY_BASE"],
     layout = :Layout,

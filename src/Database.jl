@@ -3,7 +3,7 @@
 # Index-by-construction: every range/list query MUST name `:pk` or a declared `@index`
 # / `@unique` on the `@table` struct, making unindexed full-table scans impossible.
 
-abstract type AbstractRecallBackend end
+abstract type AbstractRecollectBackend end
 
 """A single point read or index range read recorded during query/mutation execution."""
 struct ReadEntry
@@ -60,7 +60,7 @@ struct OccConflictError <: Exception
 end
 
 """Read-only reactive query context."""
-mutable struct QueryCtx{B <: AbstractRecallBackend}
+mutable struct QueryCtx{B <: AbstractRecollectBackend}
     backend::B
     schema::Schema
     auth::Union{Nothing, AuthContext}
@@ -72,7 +72,7 @@ mutable struct QueryCtx{B <: AbstractRecallBackend}
 end
 
 """Atomic transactional mutation context (pure of external I/O so OCC retries are safe)."""
-mutable struct MutationCtx{B <: AbstractRecallBackend}
+mutable struct MutationCtx{B <: AbstractRecollectBackend}
     backend::B
     schema::Schema
     auth::Union{Nothing, AuthContext}
@@ -99,12 +99,12 @@ function MutationCtx(
     rows_read::Int,
     max_rows_read::Int,
     max_writes::Int,
-) where {B <: AbstractRecallBackend}
+) where {B <: AbstractRecollectBackend}
     return MutationCtx{B}(backend, schema, auth, snapshot_ver, now_ms, read_set, write_set, pending_rows, rows_read, max_rows_read, max_writes, 32 * 1024)
 end
 
 """Unconstrained external side-effect context (cannot mutate DB directly; calls @query/@mutation)."""
-struct ActionCtx{B <: AbstractRecallBackend}
+struct ActionCtx{B <: AbstractRecollectBackend}
     backend::B
     schema::Schema
     auth::Union{Nothing, AuthContext}
@@ -117,7 +117,7 @@ function ActionCtx(
     schema::Schema,
     auth::Union{Nothing, AuthContext},
     registry::Any,
-) where {B <: AbstractRecallBackend}
+) where {B <: AbstractRecollectBackend}
     return ActionCtx{B}(backend, schema, auth, registry, nothing)
 end
 
@@ -125,20 +125,20 @@ const AnyDbCtx = Union{QueryCtx, MutationCtx}
 
 """Enforce an authorization or business invariant inside a query or mutation."""
 @inline function require(cond::Bool, code::Symbol = :forbidden, msg::AbstractString = string(code))::Nothing
-    cond || throw(RecallError(code, msg))
+    cond || throw(RecollectError(code, msg))
     return nothing
 end
 
 """Validate user input inside a query or mutation (returns HTTP 400 by default)."""
 @inline function validate(cond::Bool, code::Symbol = :invalid_input, msg::AbstractString = string(code))::Nothing
-    cond || throw(RecallError(code, msg; status = 400))
+    cond || throw(RecollectError(code, msg; status = 400))
     return nothing
 end
 
-"""Return authenticated `AuthContext` or throw `RecallError(:unauthenticated, ..., 401)`."""
+"""Return authenticated `AuthContext` or throw `RecollectError(:unauthenticated, ..., 401)`."""
 @inline function require_auth(ctx::Union{QueryCtx, MutationCtx, ActionCtx})::AuthContext
-    ctx.auth === nothing && throw(RecallError(:unauthenticated, "Authentication required"; status = 401))
-    is_auth_expired(ctx.auth) && throw(RecallError(:auth_expired, "Authentication token expired"; status = 401))
+    ctx.auth === nothing && throw(RecollectError(:unauthenticated, "Authentication required"; status = 401))
+    is_auth_expired(ctx.auth) && throw(RecollectError(:auth_expired, "Authentication token expired"; status = 401))
     return ctx.auth
 end
 
@@ -152,16 +152,16 @@ end
 
 function _validate_index_query(td::TableDef, index_name::Symbol, eq::Tuple, range_bounds)
     ix = _find_index(td, index_name)
-    ix === nothing && throw(RecallError(
+    ix === nothing && throw(RecollectError(
         :missing_index,
         "Table `$(td.name)` has no index `:$index_name`. Add `@index $index_name (...)` to `@table $(nameof(td.type))`.",
     ))
     neq = length(eq)
     if neq > length(ix.columns)
-        throw(RecallError(:invalid_index_prefix, "Index `:$index_name` on `$(td.name)` has $(length(ix.columns)) columns, got $neq equality bindings"))
+        throw(RecollectError(:invalid_index_prefix, "Index `:$index_name` on `$(td.name)` has $(length(ix.columns)) columns, got $neq equality bindings"))
     end
     if range_bounds !== nothing && neq >= length(ix.columns)
-        throw(RecallError(:invalid_index_range, "Index `:$index_name` on `$(td.name)` has no remaining column for range bounds after $neq equality bindings"))
+        throw(RecollectError(:invalid_index_range, "Index `:$index_name` on `$(td.name)` has no remaining column for range bounds after $neq equality bindings"))
     end
     return ix
 end
@@ -181,14 +181,14 @@ function Base.get(ctx::AnyDbCtx, ::Type{T}, id::Id{T})::Union{Nothing, T} where 
     end
     raw = backend_get(ctx.backend, td, id.val)
     ctx.rows_read += 1
-    ctx.rows_read > ctx.max_rows_read && throw(RecallError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
+    ctx.rows_read > ctx.max_rows_read && throw(RecollectError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
     return raw === nothing ? nothing : lift_row(T, raw)
 end
 
-"""Fetch a single row by primary key `Id{T}` or throw `RecallError(:not_found, ..., 404)`."""
+"""Fetch a single row by primary key `Id{T}` or throw `RecollectError(:not_found, ..., 404)`."""
 function Base.get!(ctx::AnyDbCtx, ::Type{T}, id::Id{T})::T where {T}
     row = Base.get(ctx, T, id)
-    row === nothing && throw(RecallError(:not_found, "$(nameof(T)) $(id.val) not found"; status = 404))
+    row === nothing && throw(RecollectError(:not_found, "$(nameof(T)) $(id.val) not found"; status = 404))
     return row
 end
 
@@ -258,8 +258,8 @@ function query(
     order::Symbol = :asc,
     limit::Int = 100,
 )::Vector{T} where {T}
-    (order === :asc || order === :desc) || throw(RecallError(:invalid_order, "order must be :asc or :desc"))
-    (1 <= limit <= 1000) || throw(RecallError(:invalid_limit, "limit must be between 1 and 1000"))
+    (order === :asc || order === :desc) || throw(RecollectError(:invalid_order, "order must be :asc or :desc"))
+    (1 <= limit <= 1000) || throw(RecollectError(:invalid_limit, "limit must be between 1 and 1000"))
     td = ctx.schema[T]
     ix = _validate_index_query(td, index_name, eq, range)
     dialect = backend_dialect(ctx.backend)
@@ -282,7 +282,7 @@ function query(
     before_tup = _saturated_before_tuple(raw_rows, td, ix, length(eq), limit)
     push!(ctx.read_set.entries, ReadEntry(td.name, String(ix.name), eq_vals, rlo, rhi, nothing, before_tup, order))
     ctx.rows_read += max(1, length(raw_rows))
-    ctx.rows_read > ctx.max_rows_read && throw(RecallError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
+    ctx.rows_read > ctx.max_rows_read && throw(RecollectError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
     out = Vector{T}(undef, length(raw_rows))
     for i in eachindex(raw_rows)
         out[i] = lift_row(T, raw_rows[i])
@@ -347,7 +347,7 @@ function Base.count(
         end
     end
     ctx.rows_read += 1
-    ctx.rows_read > ctx.max_rows_read && throw(RecallError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
+    ctx.rows_read > ctx.max_rows_read && throw(RecollectError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
     return max(0, cnt)
 end
 
@@ -369,7 +369,7 @@ function get_many(ctx::AnyDbCtx, ::Type{T}, ids::AbstractVector{Id{T}})::Vector{
     end
     db_map = isempty(need_db) ? Dict{String, Dict{String, Any}}() : backend_get_many(ctx.backend, td, need_db)
     ctx.rows_read += length(need_db)
-    ctx.rows_read > ctx.max_rows_read && throw(RecallError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
+    ctx.rows_read > ctx.max_rows_read && throw(RecollectError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
     out = Vector{Union{Nothing, T}}(undef, length(ids))
     for i in eachindex(ids)
         idv = ids[i].val
@@ -404,8 +404,8 @@ function paginate(
     order::Symbol = :asc,
     limit::Int = 50,
 )::PageResult{T} where {T}
-    (order === :asc || order === :desc) || throw(RecallError(:invalid_order, "order must be :asc or :desc"))
-    (1 <= limit <= 500) || throw(RecallError(:invalid_limit, "paginate limit must be between 1 and 500"))
+    (order === :asc || order === :desc) || throw(RecollectError(:invalid_order, "order must be :asc or :desc"))
+    (1 <= limit <= 500) || throw(RecollectError(:invalid_limit, "paginate limit must be between 1 and 500"))
     td = ctx.schema[T]
     ix = _validate_index_query(td, index_name, eq, nothing)
     dialect = backend_dialect(ctx.backend)
@@ -421,17 +421,17 @@ function paginate(
             raw = String(Base64.base64decode(String(cursor)))
             JSON.parse(raw)
         catch
-            throw(RecallError(:invalid_cursor, "Malformed pagination cursor"; status = 400))
+            throw(RecollectError(:invalid_cursor, "Malformed pagination cursor"; status = 400))
         end
         if !(parsed isa AbstractDict) || !haskey(parsed, "id")
-            throw(RecallError(:invalid_cursor, "Invalid pagination cursor payload"; status = 400))
+            throw(RecollectError(:invalid_cursor, "Invalid pagination cursor payload"; status = 400))
         end
         after_id = String(parsed["id"])
-        isempty(after_id) && throw(RecallError(:invalid_cursor, "Invalid pagination cursor id"; status = 400))
+        isempty(after_id) && throw(RecollectError(:invalid_cursor, "Invalid pagination cursor id"; status = 400))
         vals = if haskey(parsed, "vals")
             pv = parsed["vals"]
-            pv isa AbstractVector || throw(RecallError(:invalid_cursor, "Invalid pagination cursor vals"; status = 400))
-            length(pv) == length(rem_cols) || throw(RecallError(:invalid_cursor, "Cursor column count mismatch"; status = 400))
+            pv isa AbstractVector || throw(RecollectError(:invalid_cursor, "Invalid pagination cursor vals"; status = 400))
+            length(pv) == length(rem_cols) || throw(RecollectError(:invalid_cursor, "Cursor column count mismatch"; status = 400))
             Any[lower_value(lift_value(col_by_sym[rem_cols[i]].julia_type, pv[i]), dialect) for i in eachindex(rem_cols)]
         elseif isempty(rem_cols)
             Any[]
@@ -439,7 +439,7 @@ function paginate(
             cdef = col_by_sym[rem_cols[1]]
             Any[lower_value(lift_value(cdef.julia_type, parsed["v"]), dialect)]
         else
-            throw(RecallError(:invalid_cursor, "Invalid pagination cursor payload"; status = 400))
+            throw(RecollectError(:invalid_cursor, "Invalid pagination cursor payload"; status = 400))
         end
         after_cols = vals
         after_tup = Any[vals..., after_id]
@@ -461,7 +461,7 @@ function paginate(
     before_tup = has_more ? _saturated_before_tuple(page_rows, td, ix, length(eq), limit) : nothing
     push!(ctx.read_set.entries, ReadEntry(td.name, String(ix.name), eq_vals, nothing, nothing, after_tup, before_tup, order))
     ctx.rows_read += max(1, length(page_rows))
-    ctx.rows_read > ctx.max_rows_read && throw(RecallError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
+    ctx.rows_read > ctx.max_rows_read && throw(RecollectError(:query_too_expensive, "Exceeded max rows_read ($(ctx.max_rows_read))"; status = 422))
 
     items = Vector{T}(undef, length(page_rows))
     for i in eachindex(page_rows)
@@ -512,13 +512,13 @@ end
 function _check_row_bytes(d::AbstractDict, max_bytes::Int)::Nothing
     max_bytes <= 0 && return nothing
     nb = _estimate_row_bytes(d)
-    nb > max_bytes && throw(RecallError(:row_too_large, "Row payload size ($nb bytes) exceeds limit ($max_bytes bytes)"; status = 413))
+    nb > max_bytes && throw(RecollectError(:row_too_large, "Row payload size ($nb bytes) exceeds limit ($max_bytes bytes)"; status = 413))
     return nothing
 end
 
 """Insert a new typed `@table` record inside a `@mutation`."""
 function Base.insert!(ctx::MutationCtx, ::Type{T}; kwargs...)::T where {T}
-    length(ctx.write_set.ops) >= ctx.max_writes && throw(RecallError(:write_limit_exceeded, "Exceeded max writes per mutation ($(ctx.max_writes))"))
+    length(ctx.write_set.ops) >= ctx.max_writes && throw(RecollectError(:write_limit_exceeded, "Exceeded max writes per mutation ($(ctx.max_writes))"))
     td = ctx.schema[T]
     row = T(; kwargs...)
     d = _struct_to_storage_dict(td, row, backend_dialect(ctx.backend))
@@ -531,14 +531,14 @@ end
 
 """Patch selected fields on an existing `@table` record inside a `@mutation`."""
 function patch!(ctx::MutationCtx, row::T; kwargs...)::T where {T}
-    length(ctx.write_set.ops) >= ctx.max_writes && throw(RecallError(:write_limit_exceeded, "Exceeded max writes per mutation ($(ctx.max_writes))"))
+    length(ctx.write_set.ops) >= ctx.max_writes && throw(RecollectError(:write_limit_exceeded, "Exceeded max writes per mutation ($(ctx.max_writes))"))
     td = ctx.schema[T]
     kw = Dict{Symbol, Any}(kwargs)
     isempty(kw) && return row
-    haskey(kw, :id) && throw(RecallError(:immutable_id, "Cannot mutate primary key `id` via patch!"))
+    haskey(kw, :id) && throw(RecollectError(:immutable_id, "Cannot mutate primary key `id` via patch!"))
     valid_cols = Set{Symbol}(col.name for col in td.columns)
     for k in keys(kw)
-        (k in valid_cols) || throw(RecallError(:unknown_column, "Table `$(td.name)` has no column `$k`"; status = 400))
+        (k in valid_cols) || throw(RecollectError(:unknown_column, "Table `$(td.name)` has no column `$k`"; status = 400))
     end
     dialect = backend_dialect(ctx.backend)
     vals = Any[]
@@ -562,7 +562,7 @@ end
 
 """Replace an entire `@table` record by `id` inside a `@mutation`."""
 function Base.replace!(ctx::MutationCtx, row::T)::T where {T}
-    length(ctx.write_set.ops) >= ctx.max_writes && throw(RecallError(:write_limit_exceeded, "Exceeded max writes per mutation ($(ctx.max_writes))"))
+    length(ctx.write_set.ops) >= ctx.max_writes && throw(RecollectError(:write_limit_exceeded, "Exceeded max writes per mutation ($(ctx.max_writes))"))
     td = ctx.schema[T]
     d = _struct_to_storage_dict(td, row, backend_dialect(ctx.backend))
     _check_row_bytes(d, ctx.max_row_bytes)
@@ -572,12 +572,12 @@ function Base.replace!(ctx::MutationCtx, row::T)::T where {T}
     return row
 end
 function Base.replace!(::MutationCtx, ::Pair)
-    throw(RecallError(:invalid_row, "replace! expects a @table row struct, not a Pair"))
+    throw(RecollectError(:invalid_row, "replace! expects a @table row struct, not a Pair"))
 end
 
 """Delete a `@table` record by `Id{T}` or struct instance inside a `@mutation`."""
 function Base.delete!(ctx::MutationCtx, ::Type{T}, id::Id{T})::Nothing where {T}
-    length(ctx.write_set.ops) >= ctx.max_writes && throw(RecallError(:write_limit_exceeded, "Exceeded max writes per mutation ($(ctx.max_writes))"))
+    length(ctx.write_set.ops) >= ctx.max_writes && throw(RecollectError(:write_limit_exceeded, "Exceeded max writes per mutation ($(ctx.max_writes))"))
     td = ctx.schema[T]
     push!(ctx.write_set.ops, WriteOp(:delete, td.name, id.val, Dict{String, Any}()))
     ctx.pending_rows[(td.name, id.val)] = nothing
@@ -585,19 +585,19 @@ function Base.delete!(ctx::MutationCtx, ::Type{T}, id::Id{T})::Nothing where {T}
 end
 Base.delete!(ctx::MutationCtx, row::T) where {T} = Base.delete!(ctx, T, row.id)
 
-# Backend protocol methods implemented by MemoryBackend, RecallSQLiteExt, RecallPostgresExt
-backend_dialect(::AbstractRecallBackend)::Symbol = :sqlite
-function backend_version(::AbstractRecallBackend)::Int64
+# Backend protocol methods implemented by MemoryBackend, RecollectSQLiteExt, RecollectPostgresExt
+backend_dialect(::AbstractRecollectBackend)::Symbol = :sqlite
+function backend_version(::AbstractRecollectBackend)::Int64
     error("backend_version not implemented")
 end
-function backend_with_snapshot(f::Function, b::AbstractRecallBackend)
+function backend_with_snapshot(f::Function, b::AbstractRecollectBackend)
     return f(backend_version(b))
 end
-function backend_get(::AbstractRecallBackend, ::TableDef, ::String)::Union{Nothing, Dict{String, Any}}
+function backend_get(::AbstractRecollectBackend, ::TableDef, ::String)::Union{Nothing, Dict{String, Any}}
     error("backend_get not implemented")
 end
 function backend_query(
-    ::AbstractRecallBackend,
+    ::AbstractRecollectBackend,
     ::TableDef,
     ::IndexDef,
     ::Vector{Any},
@@ -609,7 +609,7 @@ function backend_query(
     error("backend_query not implemented")
 end
 function backend_commit_occ(
-    ::AbstractRecallBackend,
+    ::AbstractRecollectBackend,
     ::Schema,
     ::Int64,
     ::ReadSet,
@@ -652,7 +652,7 @@ function _append_keyset_where!(
     after_id === nothing && return nothing
     rem_cols = ix.columns[(length(eq_vals) + 1):end]
     acols = after_cols === nothing ? Any[] : after_cols
-    length(acols) == length(rem_cols) || throw(RecallError(:invalid_cursor, "Cursor column count mismatch"; status = 400))
+    length(acols) == length(rem_cols) || throw(RecollectError(:invalid_cursor, "Cursor column count mismatch"; status = 400))
 
     # Build exact lexicographic keyset disjunction over [rem_cols..., :id]
     kcols = Symbol[rem_cols..., :id]
@@ -705,11 +705,11 @@ function _append_keyset_where!(
     return nothing
 end
 
-function backend_changes_since(::AbstractRecallBackend, ::Int64)::Vector{ChangeRecord}
+function backend_changes_since(::AbstractRecollectBackend, ::Int64)::Vector{ChangeRecord}
     error("backend_changes_since not implemented")
 end
 function backend_paginate(
-    b::AbstractRecallBackend,
+    b::AbstractRecollectBackend,
     td::TableDef,
     ix::IndexDef,
     eq_vals::Vector{Any},
@@ -721,7 +721,7 @@ function backend_paginate(
     error("backend_paginate not implemented")
 end
 function backend_count(
-    ::AbstractRecallBackend,
+    ::AbstractRecollectBackend,
     ::TableDef,
     ::IndexDef,
     ::Vector{Any},
@@ -730,7 +730,7 @@ function backend_count(
 )::Int
     error("backend_count not implemented")
 end
-function backend_get_many(b::AbstractRecallBackend, td::TableDef, ids::Vector{String})::Dict{String, Dict{String, Any}}
+function backend_get_many(b::AbstractRecollectBackend, td::TableDef, ids::Vector{String})::Dict{String, Dict{String, Any}}
     out = Dict{String, Dict{String, Any}}()
     for id in ids
         r = backend_get(b, td, id)

@@ -1,4 +1,4 @@
-# Typed schema and reactive database functions for the Recall Task Tracker example.
+# Typed schema and reactive database functions for the Recollect Task Tracker example.
 # Production apps keep the default `auth = :required`; this public demo opts into
 # `auth = :public` so anyone can open two browser tabs and watch live sync immediately.
 
@@ -13,7 +13,7 @@
     @index by_done (done, created_at)
 end
 
-const SCHEMA = Recall.Schema(Task)
+const SCHEMA = Recollect.Schema(Task)
 
 @query auth = :public function list_tasks(ctx::QueryCtx; only_open::Bool = false)::Vector{Task}
     if only_open
@@ -42,12 +42,12 @@ end
     return delete!(ctx, Task, id)
 end
 
-function seed_demo_tasks!(recall_app::RecallApp)
-    qr = Recall.run_query(recall_app.backend, recall_app.schema, Recall.get_function_def(recall_app.registry, :query, :list_tasks))
+function seed_demo_tasks!(recollect_app::RecollectApp)
+    qr = Recollect.run_query(recollect_app.backend, recollect_app.schema, Recollect.get_function_def(recollect_app.registry, :query, :list_tasks))
     isempty(qr.result) || return nothing
-    add_def = Recall.get_function_def(recall_app.registry, :mutation, :add_task)
-    Recall.run_mutation(recall_app.backend, recall_app.schema, add_def, "Define typed tables with @table struct"; notes = "Compiles to STRICT SQLite and PostgreSQL DDL")
-    Recall.run_mutation(recall_app.backend, recall_app.schema, add_def, "Open a second browser tab and toggle this item"; notes = "Pre-image + post-image invalidation pushes updates over /_recall/ws")
-    Recall.run_mutation(recall_app.backend, recall_app.schema, add_def, "Inspect /_recall/status and live wire frames below"; notes = nothing)
+    add_def = Recollect.get_function_def(recollect_app.registry, :mutation, :add_task)
+    Recollect.run_mutation(recollect_app.backend, recollect_app.schema, add_def, "Define typed tables with @table struct"; notes = "Compiles to STRICT SQLite and PostgreSQL DDL")
+    Recollect.run_mutation(recollect_app.backend, recollect_app.schema, add_def, "Open a second browser tab and toggle this item"; notes = "Pre-image + post-image invalidation pushes updates over /_recollect/ws")
+    Recollect.run_mutation(recollect_app.backend, recollect_app.schema, add_def, "Inspect /_recollect/status and live wire frames below"; notes = nothing)
     return nothing
 end

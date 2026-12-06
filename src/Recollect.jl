@@ -1,4 +1,4 @@
-module Recall
+module Recollect
 
 using Base64
 using Dates
@@ -21,35 +21,35 @@ include("Client.jl")
 include("DevServer.jl")
 
 # Extension entry points (overloaded by weakdep extensions)
-"""Open a `SQLite.jl`-backed Recall database (implemented by `RecallSQLiteExt`)."""
+"""Open a `SQLite.jl`-backed Recollect database (implemented by `RecollectSQLiteExt`)."""
 function sqlite_backend end
 
-"""Open a `Postgres.jl`-backed Recall database (implemented by `RecallPostgresExt`)."""
+"""Open a `Postgres.jl`-backed Recollect database (implemented by `RecollectPostgresExt`)."""
 function postgres_backend end
 
-"""Mount Recall HTTP + WebSocket middleware into a `Therapy.App` (implemented by `RecallTherapyExt`)."""
+"""Mount Recollect HTTP + WebSocket middleware into a `Therapy.App` (implemented by `RecollectTherapyExt`)."""
 function mount! end
 
-"""Compile Recall `@query` / `@mutation` functions to an edge WasmGC bundle via `WasmTarget.jl` (implemented by `RecallWasmExt`)."""
+"""Compile Recollect `@query` / `@mutation` functions to an edge WasmGC bundle via `WasmTarget.jl` (implemented by `RecollectWasmExt`)."""
 function compile_edge_bundle end
 
-"""Subscribe to a reactive Recall `@query` inside a `Therapy.@island` (implemented by `RecallTherapyExt`)."""
+"""Subscribe to a reactive Recollect `@query` inside a `Therapy.@island` (implemented by `RecollectTherapyExt`)."""
 function use_query end
 
-"""Create a SolidJS/Leptos-style mutation action handle inside a `Therapy.@island` (implemented by `RecallTherapyExt`)."""
+"""Create a SolidJS/Leptos-style mutation action handle inside a `Therapy.@island` (implemented by `RecollectTherapyExt`)."""
 function use_mutation end
 
 # Exports — Types & RowStyle
-export Id, new_id, EpochMs, now_utc_ms, JSONValue, AuthContext, is_auth_expired, RecallError
+export Id, new_id, EpochMs, now_utc_ms, JSONValue, AuthContext, is_auth_expired, RecollectError
 export check_finite, utf8_len, starts_with_bounds
-export RecallRowStyle, lift_value, lift_row, lower_value, row_to_wire
+export RecollectRowStyle, lift_value, lift_row, lower_value, row_to_wire
 
 # Exports — Schema
 export @table, TableDef, ColumnDef, IndexDef, Schema, table_def
 export schema_to_dict, schema_json, schema_sha256
 
 # Exports — Database & OCC
-export AbstractRecallBackend, MemoryBackend
+export AbstractRecollectBackend, MemoryBackend
 export ReadEntry, ReadSet, WriteOp, WriteSet, ChangeRecord, OccConflictError
 export QueryCtx, MutationCtx, ActionCtx, PageResult
 export require, validate, require_auth
@@ -64,15 +64,15 @@ export run_query, run_mutation, run_action
 # Exports — Sync & DevServer
 export SyncBroker, QuerySubscription, register_client!, unregister_client!
 export handle_sync_message!, broadcast_changes!, schedule_broadcast!, send_to_client!, revoke_user!
-export RecallApp, status_payload, handle_rpc_request, clear_error!
+export RecollectApp, status_payload, handle_rpc_request, clear_error!
 
 # Exports — Migrations
 export MigrationOp, MigrationPlan, plan, compile_migration_sql, write_migration!, migrate!, verify
 
 # Exports — Standalone Client
-export RecallClient, call_query, call_mutation, call_action
+export RecollectClient, call_query, call_mutation, call_action
 
 # Exports — Extension Entry Points
 export sqlite_backend, postgres_backend, mount!, compile_edge_bundle, use_query, use_mutation
 
-end # module Recall
+end # module Recollect

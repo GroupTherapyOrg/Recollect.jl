@@ -1,4 +1,4 @@
-# Types.jl — Canonical portable data types for Recall.jl
+# Types.jl — Canonical portable data types for Recollect.jl
 #
 # Single type contract shared across SQLite.jl, Cloudflare DO SQLite,
 # JuliaDatabases/Postgres.jl, and WasmTarget.jl WasmGC islands/edge workers.
@@ -115,7 +115,7 @@ Base.show(io::IO, e::EpochMs) = print(io, "EpochMs(", e.ms, ")")
     JSONValue{T}
 
 Typed JSON column wrapper. Stored as validated `TEXT` in SQLite and `JSONB` in
-PostgreSQL, serialized/deserialized through `RecallRowStyle`.
+PostgreSQL, serialized/deserialized through `RecollectRowStyle`.
 """
 struct JSONValue{T}
     value::T
@@ -128,7 +128,7 @@ Base.:(==)(a::JSONValue{T}, b::JSONValue{T}) where {T} = a.value == b.value
 
 Verified caller identity passed into `@query`, `@mutation`, and `@action`.
 Always `nothing` for unauthenticated callers; fail-closed `auth = :required`
-functions reject `nothing` with `RecallError(:unauthenticated, ..., 401)`.
+functions reject `nothing` with `RecollectError(:unauthenticated, ..., 401)`.
 """
 struct AuthContext
     uid::String
@@ -168,19 +168,19 @@ end
 end
 
 """
-    RecallError <: Exception
+    RecollectError <: Exception
 
 Structured, machine-readable application/platform error returned to clients and
 coding agents with a stable error `code`, human message, and HTTP `status`.
 """
-struct RecallError <: Exception
+struct RecollectError <: Exception
     code::Symbol
     message::String
     status::Int
 end
 
-RecallError(code::Symbol, message::AbstractString = string(code); status::Int = _default_error_status(code)) =
-    RecallError(code, String(message), status)
+RecollectError(code::Symbol, message::AbstractString = string(code); status::Int = _default_error_status(code)) =
+    RecollectError(code, String(message), status)
 
 function _default_error_status(code::Symbol)::Int
     code === :unauthenticated && return 401
@@ -200,7 +200,7 @@ function _default_error_status(code::Symbol)::Int
     return 400
 end
 
-Base.showerror(io::IO, e::RecallError) = print(io, "RecallError(:", e.code, ", ", e.status, "): ", e.message)
+Base.showerror(io::IO, e::RecollectError) = print(io, "RecollectError(:", e.code, ", ", e.status, "): ", e.message)
 
 """
     check_finite!(x::AbstractFloat, field::Symbol) -> Float64
@@ -210,7 +210,7 @@ coerces `NaN` into `NULL`.
 """
 @inline function check_finite(x::AbstractFloat, field::Symbol = :value)::Float64
     f = Float64(x)
-    isfinite(f) || throw(RecallError(:non_finite_float, "Non-finite Float64 not allowed in field `$field`"))
+    isfinite(f) || throw(RecollectError(:non_finite_float, "Non-finite Float64 not allowed in field `$field`"))
     return f
 end
 

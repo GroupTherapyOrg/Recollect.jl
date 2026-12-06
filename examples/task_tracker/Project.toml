@@ -1,7 +1,7 @@
-name = "RecallTaskTracker"
+name = "RecollectTaskTracker"
 version = "0.1.0"
 
 [deps]
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
-Recall = "b7e3c4a2-8d51-4e92-a31f-6c8e9f2a1d04"
+Recollect = "f6446480-6892-4a62-ad3e-d849aef8ca60"
 Therapy = "b2c3d4e5-f6a7-8901-bcde-f12345678901"

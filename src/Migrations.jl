@@ -58,24 +58,24 @@ end
 
 function _validate_default_sql(def::AbstractString, type_tag::AbstractString)::String
     s = strip(String(def))
-    isempty(s) && throw(RecallError(:invalid_default_sql, "Empty default_sql for column type `$type_tag`"))
+    isempty(s) && throw(RecollectError(:invalid_default_sql, "Empty default_sql for column type `$type_tag`"))
     if uppercase(s) == "NULL"
         return "NULL"
     end
     if type_tag == "bool"
         s in ("0", "1", "TRUE", "FALSE", "true", "false") && return (s in ("1", "TRUE", "true") ? "1" : "0")
-        throw(RecallError(:invalid_default_sql, "Invalid boolean default_sql: `$s`"))
+        throw(RecollectError(:invalid_default_sql, "Invalid boolean default_sql: `$s`"))
     elseif type_tag in ("i32", "i64", "epoch_ms", "enum")
         occursin(r"^-?[0-9]{1,19}$", s) && return s
-        throw(RecallError(:invalid_default_sql, "Invalid integer default_sql: `$s`"))
+        throw(RecollectError(:invalid_default_sql, "Invalid integer default_sql: `$s`"))
     elseif type_tag == "f64"
         occursin(r"^-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$", s) && return s
-        throw(RecallError(:invalid_default_sql, "Invalid float default_sql: `$s`"))
+        throw(RecollectError(:invalid_default_sql, "Invalid float default_sql: `$s`"))
     elseif type_tag in ("str", "id", "json")
         occursin(r"^'(?:''|[^'])*'$", s) && return s
-        throw(RecallError(:invalid_default_sql, "Invalid string literal default_sql: `$s`"))
+        throw(RecollectError(:invalid_default_sql, "Invalid string literal default_sql: `$s`"))
     end
-    throw(RecallError(:invalid_default_sql, "Unsupported default_sql for column type `$type_tag`"))
+    throw(RecollectError(:invalid_default_sql, "Unsupported default_sql for column type `$type_tag`"))
 end
 
 function plan(schema::Schema; prev_snapshot::Union{Nothing, AbstractDict} = nothing)::MigrationPlan
@@ -248,7 +248,7 @@ function _col_ddl(col::AbstractDict, dialect::Symbol)::String
     end
     if Base.get(col, "default_sql", nothing) !== nothing
         raw_def = col["default_sql"]
-        raw_def isa AbstractString || throw(RecallError(:invalid_default_sql, "default_sql must be a String"))
+        raw_def isa AbstractString || throw(RecollectError(:invalid_default_sql, "default_sql must be a String"))
         def = _validate_default_sql(raw_def, String(col["type"]))
         if col["type"] == "bool" && dialect === :postgres && def != "NULL"
             def = def == "1" ? "TRUE" : "FALSE"
@@ -282,7 +282,7 @@ function compile_migration_sql(
     allow_staged_expand::Bool = false,
 )::Vector{String}
     if mp.safety === :destructive && !allow_destructive
-        throw(RecallError(:destructive_migration_blocked, "Migration contains destructive operations; pass `allow_destructive = true` after verifying zero query references"))
+        throw(RecollectError(:destructive_migration_blocked, "Migration contains destructive operations; pass `allow_destructive = true` after verifying zero query references"))
     end
     stmts = String[]
     for op in mp.ops
@@ -297,7 +297,7 @@ function compile_migration_sql(
             needs_staged = op.safety === :staged_backfill || (!Bool(Base.get(col, "nullable", false)) && Base.get(col, "default_sql", nothing) === nothing)
             if needs_staged
                 if !allow_staged_expand
-                    throw(RecallError(
+                    throw(RecollectError(
                         :staged_backfill_required,
                         "Adding non-nullable column `$tname.$(col["name"])` without a constant default requires staged Expand -> Backfill -> Contract; pass `allow_staged_expand = true` to emit nullable expand DDL",
                     ))
@@ -313,8 +313,8 @@ function compile_migration_sql(
             cname = _validate_ident(col["name"], "column")
             if dialect === :sqlite
                 # O(1) BEFORE INSERT/UPDATE validation trigger — zero 12-step table rebuild write bombs!
-                push!(stmts, "CREATE TRIGGER IF NOT EXISTS \"_recall_nn_$(tname)_$(cname)_ins\" BEFORE INSERT ON \"$tname\" FOR EACH ROW WHEN NEW.\"$cname\" IS NULL BEGIN SELECT RAISE(ABORT, 'NOT NULL constraint failed: $(tname).$(cname)'); END;")
-                push!(stmts, "CREATE TRIGGER IF NOT EXISTS \"_recall_nn_$(tname)_$(cname)_upd\" BEFORE UPDATE ON \"$tname\" FOR EACH ROW WHEN NEW.\"$cname\" IS NULL BEGIN SELECT RAISE(ABORT, 'NOT NULL constraint failed: $(tname).$(cname)'); END;")
+                push!(stmts, "CREATE TRIGGER IF NOT EXISTS \"_recollect_nn_$(tname)_$(cname)_ins\" BEFORE INSERT ON \"$tname\" FOR EACH ROW WHEN NEW.\"$cname\" IS NULL BEGIN SELECT RAISE(ABORT, 'NOT NULL constraint failed: $(tname).$(cname)'); END;")
+                push!(stmts, "CREATE TRIGGER IF NOT EXISTS \"_recollect_nn_$(tname)_$(cname)_upd\" BEFORE UPDATE ON \"$tname\" FOR EACH ROW WHEN NEW.\"$cname\" IS NULL BEGIN SELECT RAISE(ABORT, 'NOT NULL constraint failed: $(tname).$(cname)'); END;")
             else
                 push!(stmts, "ALTER TABLE \"$tname\" ADD CONSTRAINT \"$(tname)_$(cname)_nn\" CHECK (\"$cname\" IS NOT NULL) NOT VALID;")
                 push!(stmts, "ALTER TABLE \"$tname\" VALIDATE CONSTRAINT \"$(tname)_$(cname)_nn\";")
@@ -334,15 +334,15 @@ function compile_migration_sql(
             from_col = Base.get(op.payload, "from", Dict{String, Any}())
             to_col = Base.get(op.payload, "to", Dict{String, Any}())
             cname = Base.get(to_col, "name", Base.get(from_col, "name", "unknown"))
-            throw(RecallError(
+            throw(RecollectError(
                 :unsupported_migration_op,
                 "Column type change on `$tname.$cname` ($(Base.get(from_col, "type", "?")) -> $(Base.get(to_col, "type", "?"))) requires an explicit Expand -> Backfill -> Contract migration",
             ))
         elseif op.kind === :drop_column
             cname = _validate_ident(op.payload["column"], "column")
             if dialect === :sqlite
-                push!(stmts, "DROP TRIGGER IF EXISTS \"_recall_nn_$(tname)_$(cname)_ins\";")
-                push!(stmts, "DROP TRIGGER IF EXISTS \"_recall_nn_$(tname)_$(cname)_upd\";")
+                push!(stmts, "DROP TRIGGER IF EXISTS \"_recollect_nn_$(tname)_$(cname)_ins\";")
+                push!(stmts, "DROP TRIGGER IF EXISTS \"_recollect_nn_$(tname)_$(cname)_upd\";")
             end
             push!(stmts, "ALTER TABLE \"$tname\" DROP COLUMN \"$cname\";")
         elseif op.kind === :drop_table
@@ -381,7 +381,7 @@ function write_migration!(
     mp = plan(schema; prev_snapshot = prev_snap)
     isempty(mp.ops) && return Dict{String, Any}("created" => false, "reason" => "no_changes", "schema_sha256" => mp.to_sha256)
     if mp.safety === :destructive && !allow_destructive
-        throw(RecallError(:destructive_migration_blocked, "Refusing to generate destructive migration without `allow_destructive = true`"))
+        throw(RecollectError(:destructive_migration_blocked, "Refusing to generate destructive migration without `allow_destructive = true`"))
     end
 
     idx = length(entries) + 1
@@ -511,10 +511,10 @@ end
     migrate!(backend, schema; allow_destructive = false, allow_staged_expand = false) -> Dict{String, Any}
 
 Incrementally diff `schema` against the backend's stored `schema_snapshot`, compile
-dialect-safe DDL, apply inside a transaction, and record history in `_recall_migrations`.
+dialect-safe DDL, apply inside a transaction, and record history in `_recollect_migrations`.
 """
 function migrate!(
-    b::AbstractRecallBackend,
+    b::AbstractRecollectBackend,
     schema::Schema;
     allow_destructive::Bool = false,
     allow_staged_expand::Bool = false,
@@ -575,7 +575,7 @@ function migrate!(
                 cname = String(op.payload["column"]["name"])
                 if tbl !== nothing
                     for (_, row) in tbl
-                        Base.get(row, cname, nothing) === nothing && throw(RecallError(:constraint_violation, "Cannot tighten NOT NULL on `$(op.table).$cname`: NULL values present"; status = 400))
+                        Base.get(row, cname, nothing) === nothing && throw(RecollectError(:constraint_violation, "Cannot tighten NOT NULL on `$(op.table).$cname`: NULL values present"; status = 400))
                     end
                 end
             end

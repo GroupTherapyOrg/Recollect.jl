@@ -1,6 +1,6 @@
-module RecallTherapyExt
+module RecollectTherapyExt
 
-using Recall
+using Recollect
 using Therapy
 using JSON
 using UUIDs
@@ -11,45 +11,45 @@ struct MutationHandle{F}
     udf_path::String
 end
 
-@noinline _rc_arg_reset()::Nothing = ccall((:arg_reset, "recall"), Cvoid, ())
-@noinline _rc_arg_str(s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_str, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), s)
-@noinline _rc_arg_i64(v::Int64)::Nothing = ccall((:arg_i64, "recall"), Cvoid, (Int64,), v)
-@noinline _rc_arg_i32(v::Int32)::Nothing = ccall((:arg_i32, "recall"), Cvoid, (Int32,), v)
-@noinline _rc_arg_f64(v::Float64)::Nothing = ccall((:arg_f64, "recall"), Cvoid, (Float64,), v)
-@noinline _rc_arg_bool(v::Int32)::Nothing = ccall((:arg_bool, "recall"), Cvoid, (Int32,), v)
-@noinline _rc_arg_null()::Nothing = ccall((:arg_null, "recall"), Cvoid, ())
-@noinline _rc_arg_json_str(s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_json_str, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), s)
-@noinline _rc_arg_bytes_start(n::Int32)::Nothing = ccall((:arg_bytes_start, "recall"), Cvoid, (Int32,), n)
-@noinline _rc_arg_bytes_push(b::Int32)::Nothing = ccall((:arg_bytes_push, "recall"), Cvoid, (Int32,), b)
-@noinline _rc_arg_bytes_end()::Nothing = ccall((:arg_bytes_end, "recall"), Cvoid, ())
-@noinline _rc_arg_obj_start()::Nothing = ccall((:arg_obj_start, "recall"), Cvoid, ())
-@noinline _rc_arg_obj_str(k::Therapy.WasmTarget.WasmExternRef, s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_obj_str, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Therapy.WasmTarget.WasmExternRef), k, s)
-@noinline _rc_arg_obj_i64(k::Therapy.WasmTarget.WasmExternRef, v::Int64)::Nothing = ccall((:arg_obj_i64, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int64), k, v)
-@noinline _rc_arg_obj_i32(k::Therapy.WasmTarget.WasmExternRef, v::Int32)::Nothing = ccall((:arg_obj_i32, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, v)
-@noinline _rc_arg_obj_f64(k::Therapy.WasmTarget.WasmExternRef, v::Float64)::Nothing = ccall((:arg_obj_f64, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Float64), k, v)
-@noinline _rc_arg_obj_bool(k::Therapy.WasmTarget.WasmExternRef, v::Int32)::Nothing = ccall((:arg_obj_bool, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, v)
-@noinline _rc_arg_obj_null(k::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_obj_null, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), k)
-@noinline _rc_arg_obj_vec_str_start()::Nothing = ccall((:arg_obj_vec_str_start, "recall"), Cvoid, ())
-@noinline _rc_arg_obj_vec_str_push(s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_obj_vec_str_push, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), s)
-@noinline _rc_arg_obj_vec_str_end(k::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_obj_vec_str_end, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), k)
-@noinline _rc_arg_obj_end()::Nothing = ccall((:arg_obj_end, "recall"), Cvoid, ())
+@noinline _rc_arg_reset()::Nothing = ccall((:arg_reset, "recollect"), Cvoid, ())
+@noinline _rc_arg_str(s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_str, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), s)
+@noinline _rc_arg_i64(v::Int64)::Nothing = ccall((:arg_i64, "recollect"), Cvoid, (Int64,), v)
+@noinline _rc_arg_i32(v::Int32)::Nothing = ccall((:arg_i32, "recollect"), Cvoid, (Int32,), v)
+@noinline _rc_arg_f64(v::Float64)::Nothing = ccall((:arg_f64, "recollect"), Cvoid, (Float64,), v)
+@noinline _rc_arg_bool(v::Int32)::Nothing = ccall((:arg_bool, "recollect"), Cvoid, (Int32,), v)
+@noinline _rc_arg_null()::Nothing = ccall((:arg_null, "recollect"), Cvoid, ())
+@noinline _rc_arg_json_str(s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_json_str, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), s)
+@noinline _rc_arg_bytes_start(n::Int32)::Nothing = ccall((:arg_bytes_start, "recollect"), Cvoid, (Int32,), n)
+@noinline _rc_arg_bytes_push(b::Int32)::Nothing = ccall((:arg_bytes_push, "recollect"), Cvoid, (Int32,), b)
+@noinline _rc_arg_bytes_end()::Nothing = ccall((:arg_bytes_end, "recollect"), Cvoid, ())
+@noinline _rc_arg_obj_start()::Nothing = ccall((:arg_obj_start, "recollect"), Cvoid, ())
+@noinline _rc_arg_obj_str(k::Therapy.WasmTarget.WasmExternRef, s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_obj_str, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Therapy.WasmTarget.WasmExternRef), k, s)
+@noinline _rc_arg_obj_i64(k::Therapy.WasmTarget.WasmExternRef, v::Int64)::Nothing = ccall((:arg_obj_i64, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int64), k, v)
+@noinline _rc_arg_obj_i32(k::Therapy.WasmTarget.WasmExternRef, v::Int32)::Nothing = ccall((:arg_obj_i32, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, v)
+@noinline _rc_arg_obj_f64(k::Therapy.WasmTarget.WasmExternRef, v::Float64)::Nothing = ccall((:arg_obj_f64, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Float64), k, v)
+@noinline _rc_arg_obj_bool(k::Therapy.WasmTarget.WasmExternRef, v::Int32)::Nothing = ccall((:arg_obj_bool, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, v)
+@noinline _rc_arg_obj_null(k::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_obj_null, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), k)
+@noinline _rc_arg_obj_vec_str_start()::Nothing = ccall((:arg_obj_vec_str_start, "recollect"), Cvoid, ())
+@noinline _rc_arg_obj_vec_str_push(s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_obj_vec_str_push, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), s)
+@noinline _rc_arg_obj_vec_str_end(k::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:arg_obj_vec_str_end, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), k)
+@noinline _rc_arg_obj_end()::Nothing = ccall((:arg_obj_end, "recollect"), Cvoid, ())
 
-@noinline _rc_kw_str(k::Therapy.WasmTarget.WasmExternRef, s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:kw_str, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Therapy.WasmTarget.WasmExternRef), k, s)
-@noinline _rc_kw_i64(k::Therapy.WasmTarget.WasmExternRef, v::Int64)::Nothing = ccall((:kw_i64, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int64), k, v)
-@noinline _rc_kw_i32(k::Therapy.WasmTarget.WasmExternRef, v::Int32)::Nothing = ccall((:kw_i32, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, v)
-@noinline _rc_kw_f64(k::Therapy.WasmTarget.WasmExternRef, v::Float64)::Nothing = ccall((:kw_f64, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Float64), k, v)
-@noinline _rc_kw_bool(k::Therapy.WasmTarget.WasmExternRef, v::Int32)::Nothing = ccall((:kw_bool, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, v)
-@noinline _rc_kw_null(k::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:kw_null, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), k)
-@noinline _rc_kw_json_str(k::Therapy.WasmTarget.WasmExternRef, s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:kw_json_str, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Therapy.WasmTarget.WasmExternRef), k, s)
-@noinline _rc_kw_bytes_start(k::Therapy.WasmTarget.WasmExternRef, n::Int32)::Nothing = ccall((:kw_bytes_start, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, n)
-@noinline _rc_kw_bytes_end()::Nothing = ccall((:kw_bytes_end, "recall"), Cvoid, ())
-@noinline _rc_kw_obj_end(k::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:kw_obj_end, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), k)
+@noinline _rc_kw_str(k::Therapy.WasmTarget.WasmExternRef, s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:kw_str, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Therapy.WasmTarget.WasmExternRef), k, s)
+@noinline _rc_kw_i64(k::Therapy.WasmTarget.WasmExternRef, v::Int64)::Nothing = ccall((:kw_i64, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int64), k, v)
+@noinline _rc_kw_i32(k::Therapy.WasmTarget.WasmExternRef, v::Int32)::Nothing = ccall((:kw_i32, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, v)
+@noinline _rc_kw_f64(k::Therapy.WasmTarget.WasmExternRef, v::Float64)::Nothing = ccall((:kw_f64, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Float64), k, v)
+@noinline _rc_kw_bool(k::Therapy.WasmTarget.WasmExternRef, v::Int32)::Nothing = ccall((:kw_bool, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, v)
+@noinline _rc_kw_null(k::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:kw_null, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), k)
+@noinline _rc_kw_json_str(k::Therapy.WasmTarget.WasmExternRef, s::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:kw_json_str, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Therapy.WasmTarget.WasmExternRef), k, s)
+@noinline _rc_kw_bytes_start(k::Therapy.WasmTarget.WasmExternRef, n::Int32)::Nothing = ccall((:kw_bytes_start, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef, Int32), k, n)
+@noinline _rc_kw_bytes_end()::Nothing = ccall((:kw_bytes_end, "recollect"), Cvoid, ())
+@noinline _rc_kw_obj_end(k::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:kw_obj_end, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), k)
 
-@noinline _rc_mut_invoke(p::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:mut_invoke, "recall"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), p)
+@noinline _rc_mut_invoke(p::Therapy.WasmTarget.WasmExternRef)::Nothing = ccall((:mut_invoke, "recollect"), Cvoid, (Therapy.WasmTarget.WasmExternRef,), p)
 
 @inline _push_mut_arg(v::String) = _rc_arg_str(Therapy.WasmTarget.to_js_string(v))
-@inline _push_mut_arg(v::Recall.Id) = _rc_arg_str(Therapy.WasmTarget.to_js_string(v.val))
-@inline _push_mut_arg(v::Recall.EpochMs) = _rc_arg_i64(v.ms)
+@inline _push_mut_arg(v::Recollect.Id) = _rc_arg_str(Therapy.WasmTarget.to_js_string(v.val))
+@inline _push_mut_arg(v::Recollect.EpochMs) = _rc_arg_i64(v.ms)
 @inline _push_mut_arg(v::Bool) = _rc_arg_bool(v ? Int32(1) : Int32(0))
 @inline _push_mut_arg(v::Int64) = _rc_arg_i64(v)
 @inline _push_mut_arg(v::Int32) = _rc_arg_i32(v)
@@ -72,9 +72,9 @@ end
         _rc_arg_obj_null(jk)
     elseif v isa String
         _rc_arg_obj_str(jk, Therapy.WasmTarget.to_js_string(v))
-    elseif v isa Recall.Id
+    elseif v isa Recollect.Id
         _rc_arg_obj_str(jk, Therapy.WasmTarget.to_js_string(v.val))
-    elseif v isa Recall.EpochMs
+    elseif v isa Recollect.EpochMs
         _rc_arg_obj_i64(jk, v.ms)
     elseif v isa Bool
         _rc_arg_obj_bool(jk, v ? Int32(1) : Int32(0))
@@ -100,7 +100,7 @@ end
     calls = Expr[:(_push_mut_obj_field($(String(fn)), getfield(v, $(QuoteNode(fn))))) for fn in fnames]
     return Expr(:block, :(_rc_arg_obj_start()), calls..., :(return nothing))
 end
-@inline function _push_mut_arg(v::Recall.JSONValue)
+@inline function _push_mut_arg(v::Recollect.JSONValue)
     inner = v.value
     if inner isa String
         _rc_arg_json_str(Therapy.WasmTarget.to_js_string(inner))
@@ -116,9 +116,9 @@ end
         _rc_kw_null(jk)
     elseif v isa String
         _rc_kw_str(jk, Therapy.WasmTarget.to_js_string(v))
-    elseif v isa Recall.Id
+    elseif v isa Recollect.Id
         _rc_kw_str(jk, Therapy.WasmTarget.to_js_string(v.val))
-    elseif v isa Recall.EpochMs
+    elseif v isa Recollect.EpochMs
         _rc_kw_i64(jk, v.ms)
     elseif v isa Bool
         _rc_kw_bool(jk, v ? Int32(1) : Int32(0))
@@ -139,7 +139,7 @@ end
             i += 1
         end
         _rc_kw_bytes_end()
-    elseif v isa Recall.JSONValue
+    elseif v isa Recollect.JSONValue
         inner = v.value
         if inner isa String
             _rc_kw_json_str(jk, Therapy.WasmTarget.to_js_string(inner))
@@ -310,18 +310,18 @@ end
 function _wire_arg_val(v)
     if v === nothing
         return nothing
-    elseif v isa Recall.Id
+    elseif v isa Recollect.Id
         return v.val
-    elseif v isa Recall.EpochMs
+    elseif v isa Recollect.EpochMs
         return v.ms
     elseif v isa Enum
         return Int32(v)
     elseif v isa Int64
         return string(v)
-    elseif v isa Recall.JSONValue
+    elseif v isa Recollect.JSONValue
         return v.value
     elseif v isa Vector{UInt8}
-        return Recall.Base64.base64encode(v)
+        return Recollect.Base64.base64encode(v)
     else
         return v
     end
@@ -334,10 +334,10 @@ function _pull_json_field_expr(FT, key_str::String)
         return :(_rc_j_is_null(_WT.to_js_string($key_str)) != Int32(0) ? nothing : $inner_ex)
     elseif FT === String
         return :(_WT.from_js_string(_rc_j_str(_WT.to_js_string($key_str))))
-    elseif FT <: Recall.Id
+    elseif FT <: Recollect.Id
         return :($FT(_WT.from_js_string(_rc_j_str(_WT.to_js_string($key_str)))))
-    elseif FT === Recall.EpochMs
-        return :($(Recall.EpochMs)(_rc_j_i64(_WT.to_js_string($key_str))))
+    elseif FT === Recollect.EpochMs
+        return :($(Recollect.EpochMs)(_rc_j_i64(_WT.to_js_string($key_str))))
     elseif FT === Bool
         return :(_rc_j_i32(_WT.to_js_string($key_str)) != Int32(0))
     elseif FT === Int64
@@ -353,7 +353,7 @@ function _pull_json_field_expr(FT, key_str::String)
     elseif FT === Vector{Int64}
         return :(_rc_pull_j_vec_i64($key_str))
     else
-        error("RecallTherapyExt: unsupported JSONValue struct field type $(FT) for field `$(key_str)`")
+        error("RecollectTherapyExt: unsupported JSONValue struct field type $(FT) for field `$(key_str)`")
     end
 end
 
@@ -364,10 +364,10 @@ function _pull_field_expr(FT, col_expr, row_sym)
         return :(_rc_is_null($col_expr, $row_sym) != Int32(0) ? nothing : $inner_expr)
     elseif FT === String
         return :(_WT.from_js_string(_rc_str($col_expr, $row_sym)))
-    elseif FT <: Recall.Id
+    elseif FT <: Recollect.Id
         return :($FT(_WT.from_js_string(_rc_str($col_expr, $row_sym))))
-    elseif FT === Recall.EpochMs
-        return :($(Recall.EpochMs)(_rc_i64($col_expr, $row_sym)))
+    elseif FT === Recollect.EpochMs
+        return :($(Recollect.EpochMs)(_rc_i64($col_expr, $row_sym)))
     elseif FT === Bool
         return :(_rc_i32($col_expr, $row_sym) != Int32(0))
     elseif FT === Int64
@@ -380,7 +380,7 @@ function _pull_field_expr(FT, col_expr, row_sym)
         return :($FT(_rc_i32($col_expr, $row_sym)))
     elseif FT === Vector{UInt8}
         return :(_rc_pull_bytes($col_expr, $row_sym))
-    elseif FT <: Recall.JSONValue
+    elseif FT <: Recollect.JSONValue
         inner = FT.parameters[1]
         if inner === String
             return :($FT(_WT.from_js_string(_rc_json_str($col_expr, $row_sym))))
@@ -393,14 +393,14 @@ function _pull_field_expr(FT, col_expr, row_sym)
                 $FT($inner($(fexprs...)))
             end)
         else
-            error("RecallTherapyExt: unsupported JSONValue inner type $(inner) in pull-cursor decoder")
+            error("RecollectTherapyExt: unsupported JSONValue inner type $(inner) in pull-cursor decoder")
         end
     else
-        error("RecallTherapyExt: unsupported @table field type $(FT) in pull-cursor decoder")
+        error("RecollectTherapyExt: unsupported @table field type $(FT) in pull-cursor decoder")
     end
 end
 
-function _recall_phase2_exprs(analysis, sig_idx, _island_mod)
+function _recollect_phase2_exprs(analysis, sig_idx, _island_mod)
     extra_p2 = Expr[]
     extra_keep = Expr[]
     matched = Tuple{Int, _QueryBinding}[]
@@ -426,26 +426,26 @@ function _recall_phase2_exprs(analysis, sig_idx, _island_mod)
 
     if !isempty(matched)
         push!(extra_p2, quote
-            @noinline _rc_bind_rows(qid_idx::Int32)::Int32 = ccall((:bind_rows, "recall"), Int32, (Int32,), qid_idx)
-            @noinline _rc_page_cursor(qid_idx::Int32)::_WT.WasmExternRef = ccall((:page_cursor, "recall"), _WT.WasmExternRef, (Int32,), qid_idx)
-            @noinline _rc_page_has_more(qid_idx::Int32)::Int32 = ccall((:page_has_more, "recall"), Int32, (Int32,), qid_idx)
-            @noinline _rc_i32(col::Int32, row::Int32)::Int32 = ccall((:i32, "recall"), Int32, (Int32, Int32), col, row)
-            @noinline _rc_i64(col::Int32, row::Int32)::Int64 = ccall((:i64, "recall"), Int64, (Int32, Int32), col, row)
-            @noinline _rc_f64(col::Int32, row::Int32)::Float64 = ccall((:f64, "recall"), Float64, (Int32, Int32), col, row)
-            @noinline _rc_str(col::Int32, row::Int32)::_WT.WasmExternRef = ccall((:str, "recall"), _WT.WasmExternRef, (Int32, Int32), col, row)
-            @noinline _rc_json_str(col::Int32, row::Int32)::_WT.WasmExternRef = ccall((:json_str, "recall"), _WT.WasmExternRef, (Int32, Int32), col, row)
-            @noinline _rc_is_null(col::Int32, row::Int32)::Int32 = ccall((:is_null, "recall"), Int32, (Int32, Int32), col, row)
-            @noinline _rc_bytes_len(col::Int32, row::Int32)::Int32 = ccall((:bytes_len, "recall"), Int32, (Int32, Int32), col, row)
-            @noinline _rc_byte_at(idx::Int32)::Int32 = ccall((:byte_at, "recall"), Int32, (Int32,), idx)
-            @noinline _rc_j_open(col::Int32, row::Int32)::Nothing = ccall((:j_open, "recall"), Cvoid, (Int32, Int32), col, row)
-            @noinline _rc_j_is_null(k::_WT.WasmExternRef)::Int32 = ccall((:j_is_null, "recall"), Int32, (_WT.WasmExternRef,), k)
-            @noinline _rc_j_str(k::_WT.WasmExternRef)::_WT.WasmExternRef = ccall((:j_str, "recall"), _WT.WasmExternRef, (_WT.WasmExternRef,), k)
-            @noinline _rc_j_i32(k::_WT.WasmExternRef)::Int32 = ccall((:j_i32, "recall"), Int32, (_WT.WasmExternRef,), k)
-            @noinline _rc_j_i64(k::_WT.WasmExternRef)::Int64 = ccall((:j_i64, "recall"), Int64, (_WT.WasmExternRef,), k)
-            @noinline _rc_j_f64(k::_WT.WasmExternRef)::Float64 = ccall((:j_f64, "recall"), Float64, (_WT.WasmExternRef,), k)
-            @noinline _rc_j_vec_len(k::_WT.WasmExternRef)::Int32 = ccall((:j_vec_len, "recall"), Int32, (_WT.WasmExternRef,), k)
-            @noinline _rc_j_vec_str(idx::Int32)::_WT.WasmExternRef = ccall((:j_vec_str, "recall"), _WT.WasmExternRef, (Int32,), idx)
-            @noinline _rc_j_vec_i64(idx::Int32)::Int64 = ccall((:j_vec_i64, "recall"), Int64, (Int32,), idx)
+            @noinline _rc_bind_rows(qid_idx::Int32)::Int32 = ccall((:bind_rows, "recollect"), Int32, (Int32,), qid_idx)
+            @noinline _rc_page_cursor(qid_idx::Int32)::_WT.WasmExternRef = ccall((:page_cursor, "recollect"), _WT.WasmExternRef, (Int32,), qid_idx)
+            @noinline _rc_page_has_more(qid_idx::Int32)::Int32 = ccall((:page_has_more, "recollect"), Int32, (Int32,), qid_idx)
+            @noinline _rc_i32(col::Int32, row::Int32)::Int32 = ccall((:i32, "recollect"), Int32, (Int32, Int32), col, row)
+            @noinline _rc_i64(col::Int32, row::Int32)::Int64 = ccall((:i64, "recollect"), Int64, (Int32, Int32), col, row)
+            @noinline _rc_f64(col::Int32, row::Int32)::Float64 = ccall((:f64, "recollect"), Float64, (Int32, Int32), col, row)
+            @noinline _rc_str(col::Int32, row::Int32)::_WT.WasmExternRef = ccall((:str, "recollect"), _WT.WasmExternRef, (Int32, Int32), col, row)
+            @noinline _rc_json_str(col::Int32, row::Int32)::_WT.WasmExternRef = ccall((:json_str, "recollect"), _WT.WasmExternRef, (Int32, Int32), col, row)
+            @noinline _rc_is_null(col::Int32, row::Int32)::Int32 = ccall((:is_null, "recollect"), Int32, (Int32, Int32), col, row)
+            @noinline _rc_bytes_len(col::Int32, row::Int32)::Int32 = ccall((:bytes_len, "recollect"), Int32, (Int32, Int32), col, row)
+            @noinline _rc_byte_at(idx::Int32)::Int32 = ccall((:byte_at, "recollect"), Int32, (Int32,), idx)
+            @noinline _rc_j_open(col::Int32, row::Int32)::Nothing = ccall((:j_open, "recollect"), Cvoid, (Int32, Int32), col, row)
+            @noinline _rc_j_is_null(k::_WT.WasmExternRef)::Int32 = ccall((:j_is_null, "recollect"), Int32, (_WT.WasmExternRef,), k)
+            @noinline _rc_j_str(k::_WT.WasmExternRef)::_WT.WasmExternRef = ccall((:j_str, "recollect"), _WT.WasmExternRef, (_WT.WasmExternRef,), k)
+            @noinline _rc_j_i32(k::_WT.WasmExternRef)::Int32 = ccall((:j_i32, "recollect"), Int32, (_WT.WasmExternRef,), k)
+            @noinline _rc_j_i64(k::_WT.WasmExternRef)::Int64 = ccall((:j_i64, "recollect"), Int64, (_WT.WasmExternRef,), k)
+            @noinline _rc_j_f64(k::_WT.WasmExternRef)::Float64 = ccall((:j_f64, "recollect"), Float64, (_WT.WasmExternRef,), k)
+            @noinline _rc_j_vec_len(k::_WT.WasmExternRef)::Int32 = ccall((:j_vec_len, "recollect"), Int32, (_WT.WasmExternRef,), k)
+            @noinline _rc_j_vec_str(idx::Int32)::_WT.WasmExternRef = ccall((:j_vec_str, "recollect"), _WT.WasmExternRef, (Int32,), idx)
+            @noinline _rc_j_vec_i64(idx::Int32)::Int64 = ccall((:j_vec_i64, "recollect"), Int64, (Int32,), idx)
 
             function _rc_pull_bytes(col::Int32, row::Int32)::Vector{UInt8}
                 n = _rc_bytes_len(col, row)
@@ -486,10 +486,10 @@ function _recall_phase2_exprs(analysis, sig_idx, _island_mod)
         T = qb.row_type
         lidx = get(sig_idx, qb.loading_sig_id, nothing)
         eidx = get(sig_idx, qb.err_sig_id, nothing)
-        push_sym = Symbol("_recall_push_s$(didx)")
-        push_name = "_recall_push_s$(didx)"
-        err_sym = Symbol("_recall_err_s$(didx)")
-        err_name = "_recall_err_s$(didx)"
+        push_sym = Symbol("_recollect_push_s$(didx)")
+        push_name = "_recollect_push_s$(didx)"
+        err_sym = Symbol("_recollect_err_s$(didx)")
+        err_name = "_recollect_err_s$(didx)"
         data_setter = Symbol("_S$(didx)")
 
         set_loading_false = lidx === nothing ? :(nothing) : :($(Symbol("_S$(lidx)"))()(false))
@@ -594,8 +594,8 @@ function _recall_phase2_exprs(analysis, sig_idx, _island_mod)
         for (ri, rspec) in enumerate(qb.reactive_inputs)
             ridx = get(sig_idx, rspec.signal_id, nothing)
             ridx === nothing && continue
-            rsym = Symbol("_recall_rarg_$(didx)_$(ri)")
-            rname = "_recall_rarg_$(didx)_$(ri)"
+            rsym = Symbol("_recollect_rarg_$(didx)_$(ri)")
+            rname = "_recollect_rarg_$(didx)_$(ri)"
             sfield = Symbol("s_$(ridx)")
             vt = rspec.val_type
             if vt === String
@@ -639,8 +639,8 @@ function _recall_phase2_exprs(analysis, sig_idx, _island_mod)
     end
 
     for (pidx, eidx, _mb) in matched_muts
-        mp_sym = Symbol("_recall_mut_state_s$(pidx)")
-        mp_name = "_recall_mut_state_s$(pidx)"
+        mp_sym = Symbol("_recollect_mut_state_s$(pidx)")
+        mp_name = "_recollect_mut_state_s$(pidx)"
         p_setter = Symbol("_S$(pidx)")
         e_setter = Symbol("_S$(eidx)")
         push!(extra_p2, quote
@@ -668,7 +668,7 @@ function _safe_script_json(val)::String
     return s
 end
 
-function _recall_hydrate_js(analysis, sig_idx, _component_name)
+function _recollect_hydrate_js(analysis, sig_idx, _component_name)
     lines = String[]
     lock(_BINDINGS_LOCK) do
         has_reactive_query = false
@@ -684,14 +684,14 @@ function _recall_hydrate_js(analysis, sig_idx, _component_name)
                     is_page = qb.result_kind === :page_result ? "true" : "false"
 
                     if isempty(qb.reactive_inputs)
-                        push!(lines, "(function(){if(!window.__recall)return;var sub=window.__recall.subscribe($(udf_json),$(args_json),$(kw_json),function(){ex._recall_push_s$(didx)(Number(sub.qid.slice(1))|0);_io.present();},function(code,msg){_io._st.s=String((code||'error')+': '+(msg||''));ex._recall_err_s$(didx)();_io.present();});window.__recall.setColumns(sub.qid,$(cols_json),$(is_page));island._therapyUnsubs.push(sub.unsub);})();")
+                        push!(lines, "(function(){if(!window.__recollect)return;var sub=window.__recollect.subscribe($(udf_json),$(args_json),$(kw_json),function(){ex._recollect_push_s$(didx)(Number(sub.qid.slice(1))|0);_io.present();},function(code,msg){_io._st.s=String((code||'error')+': '+(msg||''));ex._recollect_err_s$(didx)();_io.present();});window.__recollect.setColumns(sub.qid,$(cols_json),$(is_page));island._therapyUnsubs.push(sub.unsub);})();")
                     else
                         has_reactive_query = true
                         readers = String[]
                         for (ri, rspec) in enumerate(qb.reactive_inputs)
                             ridx = get(sig_idx, rspec.signal_id, nothing)
                             ridx === nothing && continue
-                            fn_call = "ex._recall_rarg_$(didx)_$(ri)()"
+                            fn_call = "ex._recollect_rarg_$(didx)_$(ri)()"
                             val_js = rspec.val_type === Bool ? "Boolean($(fn_call))" : (rspec.val_type === Int64 ? "String($(fn_call))" : fn_call)
                             if rspec.is_kwarg
                                 push!(readers, "kw[$(_safe_script_json(rspec.kw_name))]=$(val_js);")
@@ -700,7 +700,7 @@ function _recall_hydrate_js(analysis, sig_idx, _component_name)
                             end
                         end
                         readers_js = join(readers, "")
-                        push!(lines, "(function(){if(!window.__recall)return;var _a=$(args_json),_kw=$(kw_json),_sub=null,_lastKey='';function _bind(){var a=_a.slice(),kw=Object.assign({},_kw);$(readers_js)var k=JSON.stringify([a,kw]);if(_sub&&k===_lastKey)return;_lastKey=k;if(_sub){_sub.unsub();}_sub=window.__recall.subscribe($(udf_json),a,kw,function(){ex._recall_push_s$(didx)(Number(_sub.qid.slice(1))|0);_io.present();},function(code,msg){_io._st.s=String((code||'error')+': '+(msg||''));ex._recall_err_s$(didx)();_io.present();});window.__recall.setColumns(_sub.qid,$(cols_json),$(is_page));}_bind();_io._rcRefreshers=_io._rcRefreshers||[];_io._rcRefreshers.push(_bind);island._therapyUnsubs.push(function(){if(_sub)_sub.unsub();});})();")
+                        push!(lines, "(function(){if(!window.__recollect)return;var _a=$(args_json),_kw=$(kw_json),_sub=null,_lastKey='';function _bind(){var a=_a.slice(),kw=Object.assign({},_kw);$(readers_js)var k=JSON.stringify([a,kw]);if(_sub&&k===_lastKey)return;_lastKey=k;if(_sub){_sub.unsub();}_sub=window.__recollect.subscribe($(udf_json),a,kw,function(){ex._recollect_push_s$(didx)(Number(_sub.qid.slice(1))|0);_io.present();},function(code,msg){_io._st.s=String((code||'error')+': '+(msg||''));ex._recollect_err_s$(didx)();_io.present();});window.__recollect.setColumns(_sub.qid,$(cols_json),$(is_page));}_bind();_io._rcRefreshers=_io._rcRefreshers||[];_io._rcRefreshers.push(_bind);island._therapyUnsubs.push(function(){if(_sub)_sub.unsub();});})();")
                     end
                 end
             end
@@ -709,7 +709,7 @@ function _recall_hydrate_js(analysis, sig_idx, _component_name)
                 pidx = get(sig_idx, mb.pending_sig_id, nothing)
                 if pidx !== nothing
                     udf_json = _safe_script_json(mb.udf_path)
-                    push!(lines, "(function(){if(!_io._rcMutHooks)return;var _u=$(udf_json);var _fn=function(pend,errMsg){_io._st.s=errMsg?String(errMsg):'';ex._recall_mut_state_s$(pidx)(pend?1:0);_io.present();};_io._rcMutHooks.set(_u,_fn);island._therapyUnsubs.push(function(){_io._rcMutHooks.delete(_u);});})();")
+                    push!(lines, "(function(){if(!_io._rcMutHooks)return;var _u=$(udf_json);var _fn=function(pend,errMsg){_io._st.s=errMsg?String(errMsg):'';ex._recollect_mut_state_s$(pidx)(pend?1:0);_io.present();};_io._rcMutHooks.set(_u,_fn);island._therapyUnsubs.push(function(){_io._rcMutHooks.delete(_u);});})();")
                 end
             end
         end
@@ -721,10 +721,10 @@ function _recall_hydrate_js(analysis, sig_idx, _component_name)
 end
 
 """
-    recall_client_js() -> String
+    recollect_client_js() -> String
 
 Compact multiplexed WebSocket + Columnar Pull-Cursor browser runtime
-persisted on `window.__recall` across View Transitions:
+persisted on `window.__recollect` across View Transitions:
 - Speaks Convex sync grammar (ModifyQuerySet / Transition / Mutation / MutationResponse / Ping / Pong)
 - Chunks ModifyQuerySet frames to <= 32 modifications on both live batching and reconnect
 - Rejects stale Transition frames (`endVersion < lastSeq`)
@@ -732,10 +732,10 @@ persisted on `window.__recall` across View Transitions:
 - Uses jittered exponential reconnect backoff, `online` listener, and 30s heartbeat
 - Surfaces `ReloadRequired` (4409) & `ReauthRequired` cleanly
 """
-function recall_client_js()::String
+function recollect_client_js()::String
     return raw"""
 (function(){
-  if (window.__recall) return;
+  if (window.__recollect) return;
   var bp = (document.documentElement.getAttribute('data-base-path') || '').replace(/\/+$/, '');
   var ws = null, wsBase = '', nextSubId = 1, nextReqId = 1, lastSeq = 0, lastState = 'disconnected', reconnectDelay = 1000;
   var hiddenTimer = null, idleTimer = null, reconnectTimer = null, pingTimer = null;
@@ -753,21 +753,21 @@ function recall_client_js()::String
     ws.send(JSON.stringify(obj));
   }
 
-  function recallBase() {
-    var attr = document.documentElement.getAttribute('data-recall-base');
+  function recollectBase() {
+    var attr = document.documentElement.getAttribute('data-recollect-base');
     if (attr) {
       var clean = String(attr).replace(/\/+$/, '');
       if (clean.charAt(0) === '/' && clean.charAt(1) !== '/' && clean.indexOf('@') === -1 && clean.indexOf('\\') === -1) {
         return clean;
       }
     }
-    return bp + '/_recall';
+    return bp + '/_recollect';
   }
   function wsUrl() {
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return proto + '//' + location.host + recallBase() + '/ws';
+    return proto + '//' + location.host + recollectBase() + '/ws';
   }
-  function rpcUrl() { return recallBase() + '/rpc'; }
+  function rpcUrl() { return recollectBase() + '/rpc'; }
 
   function resetIdle() {
     if (idleTimer) clearTimeout(idleTimer);
@@ -808,7 +808,7 @@ function recall_client_js()::String
   }
 
   function ensureWs() {
-    var curBase = recallBase();
+    var curBase = recollectBase();
     if (ws && wsBase !== curBase) {
       try { ws.close(1000, 'base_changed'); } catch {}
       ws = null;
@@ -874,9 +874,9 @@ function recall_client_js()::String
           else p.reject(new Error((msg.errorCode || 'error') + ': ' + (msg.errorMessage || '')));
         }
       } else if (msg.type === 'ReloadRequired') {
-        window.dispatchEvent(new CustomEvent('recall:reload_required', { detail: msg }));
+        window.dispatchEvent(new CustomEvent('recollect:reload_required', { detail: msg }));
       } else if (msg.type === 'ReauthRequired') {
-        window.dispatchEvent(new CustomEvent('recall:reauth_required', { detail: msg }));
+        window.dispatchEvent(new CustomEvent('recollect:reauth_required', { detail: msg }));
       }
     };
     sock.onclose = function(e) {
@@ -886,7 +886,7 @@ function recall_client_js()::String
       pendingMuts.forEach(function(p) { try { p.reject(new Error('connection_closed: WebSocket closed (' + e.code + ')')); } catch {} });
       pendingMuts.clear();
       emitStatus('disconnected');
-      if (e.code === 4409) window.dispatchEvent(new CustomEvent('recall:reload_required'));
+      if (e.code === 4409) window.dispatchEvent(new CustomEvent('recollect:reload_required'));
       if (e.code !== 1000 && e.code !== 4001 && e.code !== 4409 && e.code !== 4410 && subs.size > 0 && document.visibilityState !== 'hidden') {
         var base = reconnectDelay;
         reconnectDelay = Math.min(30000, reconnectDelay * 2);
@@ -932,7 +932,7 @@ function recall_client_js()::String
     });
   }
 
-  window.__recall = {
+  window.__recollect = {
     subscribe: subscribe,
     mutate: mutate,
     setColumns: function(qid, cols, isPage) { colSchemas.set(String(qid), { cols: Array.isArray(cols) ? cols : [], isPage: !!isPage }); },
@@ -945,11 +945,11 @@ function recall_client_js()::String
       try { cb(lastState, lastSeq); } catch {}
       return function() { var i = statusListeners.indexOf(cb); if (i >= 0) statusListeners.splice(i, 1); };
     },
-    recallBase: recallBase,
+    recollectBase: recollectBase,
     _buf: colBuf
   };
   window.__tw_ext = window.__tw_ext || {};
-  window.__tw_ext.Recall = function(_el, _io) {
+  window.__tw_ext.Recollect = function(_el, _io) {
     var curQid = '';
     var curRows = [];
     var curCols = null;
@@ -972,7 +972,7 @@ function recall_client_js()::String
       return r[k];
     }
     return {
-      recall: {
+      recollect: {
         bind_rows: function(qidIdx) {
           curQid = 'q' + qidIdx;
           curRows = colBuf.get(curQid) || [];
@@ -1109,22 +1109,22 @@ end
 _is_same_origin(req) = _is_allowed_origin(req; allow_empty = false)
 
 """
-    Recall.mount!(app::Therapy.App, recall_app::Recall.RecallApp; auth_resolver = req -> nothing, dev_mode = false, ...)
+    Recollect.mount!(app::Therapy.App, recollect_app::Recollect.RecollectApp; auth_resolver = req -> nothing, dev_mode = false, ...)
 
-Mount Recall into a `Therapy.App`:
-1. Registers the `"recall"` `Therapy.HostExtension` (Columnar Pull-Cursor bridge + single `recall_client_js()` runtime injection)
-2. Adds Recall HTTP middleware (`/_recall/rpc` with CSRF Origin, Content-Type, and body size guards, and in `dev_mode`: `/_recall/status`, `/_recall/schema`, `/_recall/plan`)
-3. Registers `Therapy.websocket("/_recall/ws", ...)` with per-request `Sec-WebSocket-Key` auth resolution, strict CSWSH Origin enforcement (rejecting empty Origin by default unless `allow_empty_ws_origin = true`), connection/rate caps, and `broker.send_locks` serialization on all sends.
+Mount Recollect into a `Therapy.App`:
+1. Registers the `"recollect"` `Therapy.HostExtension` (Columnar Pull-Cursor bridge + single `recollect_client_js()` runtime injection)
+2. Adds Recollect HTTP middleware (`/_recollect/rpc` with CSRF Origin, Content-Type, and body size guards, and in `dev_mode`: `/_recollect/status`, `/_recollect/schema`, `/_recollect/plan`)
+3. Registers `Therapy.websocket("/_recollect/ws", ...)` with per-request `Sec-WebSocket-Key` auth resolution, strict CSWSH Origin enforcement (rejecting empty Origin by default unless `allow_empty_ws_origin = true`), connection/rate caps, and `broker.send_locks` serialization on all sends.
 """
-function Recall.mount!(
+function Recollect.mount!(
     app::Therapy.App,
-    recall_app::Recall.RecallApp;
+    recollect_app::Recollect.RecollectApp;
     auth_resolver::Function = (_req) -> nothing,
     dev_mode::Bool = false,
-    base_path::AbstractString = "/_recall",
+    base_path::AbstractString = "/_recollect",
     allowed_origins::AbstractVector{<:AbstractString} = String[],
     allow_empty_ws_origin::Bool = false,
-    max_rpc_body_bytes::Int = recall_app.max_rpc_body_bytes,
+    max_rpc_body_bytes::Int = recollect_app.max_rpc_body_bytes,
     max_ws_connections::Int = 256,
     max_ws_frames_per_sec::Int = 100,
 )
@@ -1132,16 +1132,16 @@ function Recall.mount!(
     allowed_vec = String[String(o) for o in allowed_origins]
     if isdefined(Therapy, :register_host_extension!) && isdefined(Therapy, :HostExtension)
         Therapy.register_host_extension!(Therapy.HostExtension(
-            name = "Recall",
-            host_modules = ["recall"],
-            runtime_js = recall_client_js,
-            phase2_exprs = _recall_phase2_exprs,
-            hydrate_js = _recall_hydrate_js,
+            name = "Recollect",
+            host_modules = ["recollect"],
+            runtime_js = recollect_client_js,
+            phase2_exprs = _recollect_phase2_exprs,
+            hydrate_js = _recollect_hydrate_js,
         ))
     end
 
     # HTTP middleware for $(bp)/*
-    recall_mw = function (handler)
+    recollect_mw = function (handler)
         return function (req)
             target = String(req.target)
             path = split(target, "?")[1]
@@ -1159,18 +1159,18 @@ function Recall.mount!(
                 auth = auth_resolver(req)
                 body = Therapy.json_body(req)
                 body === nothing && return Therapy.json_response(Dict("ok" => false, "errorCode" => "empty_body"); status = 400)
-                st, payload = Recall.handle_rpc_request(recall_app, body; auth = auth, dev_mode = dev_mode)
+                st, payload = Recollect.handle_rpc_request(recollect_app, body; auth = auth, dev_mode = dev_mode)
                 return Therapy.json_response(payload; status = st, headers = ["Cache-Control" => "private, no-store"])
             elseif dev_mode && path == "$(bp)/status" && uppercase(String(req.method)) == "GET"
-                return Therapy.json_response(Recall.status_payload(recall_app); headers = ["Cache-Control" => "no-store"])
+                return Therapy.json_response(Recollect.status_payload(recollect_app); headers = ["Cache-Control" => "no-store"])
             elseif dev_mode && path == "$(bp)/schema" && uppercase(String(req.method)) == "GET"
-                sd = Recall.schema_to_dict(recall_app.schema)
-                mp = Recall.plan(recall_app.schema)
-                sd["sqlite_ddl"] = Recall.compile_migration_sql(mp, :sqlite)
-                sd["postgres_ddl"] = Recall.compile_migration_sql(mp, :postgres)
+                sd = Recollect.schema_to_dict(recollect_app.schema)
+                mp = Recollect.plan(recollect_app.schema)
+                sd["sqlite_ddl"] = Recollect.compile_migration_sql(mp, :sqlite)
+                sd["postgres_ddl"] = Recollect.compile_migration_sql(mp, :postgres)
                 return Therapy.json_response(sd; headers = ["Cache-Control" => "no-store"])
             elseif dev_mode && path == "$(bp)/plan" && uppercase(String(req.method)) == "GET"
-                mp = Recall.plan(recall_app.schema)
+                mp = Recollect.plan(recollect_app.schema)
                 return Therapy.json_response(Dict(
                     "safety" => String(mp.safety),
                     "from_sha256" => mp.from_sha256,
@@ -1182,7 +1182,7 @@ function Recall.mount!(
             return handler(req)
         end
     end
-    pushfirst!(app.middleware, recall_mw)
+    pushfirst!(app.middleware, recollect_mw)
 
     # Per-request WebSocket auth keyed by Sec-WebSocket-Key (zero shared-slot race)
     # + strict CSWSH Origin enforcement before upgrade.
@@ -1193,8 +1193,8 @@ function Recall.mount!(
             if !_is_allowed_origin(req; allow_empty = allow_empty_ws_origin, allowed_origins = allowed_vec)
                 return Therapy.HTTP.Response(403, ["Content-Type" => "text/plain"], "Forbidden WebSocket origin")
             end
-            active_ws = lock(recall_app.broker.lock) do
-                length(recall_app.broker.senders)
+            active_ws = lock(recollect_app.broker.lock) do
+                length(recollect_app.broker.senders)
             end
             if max_ws_connections > 0 && active_ws >= max_ws_connections
                 return Therapy.HTTP.Response(429, ["Content-Type" => "text/plain"], "Too many active WebSocket connections")
@@ -1230,7 +1230,7 @@ function Recall.mount!(
             end
         end
         cid = string(UUIDs.uuid4())
-        Recall.register_client!(recall_app.broker, cid, frame -> begin
+        Recollect.register_client!(recollect_app.broker, cid, frame -> begin
             try Therapy.HTTP.WebSockets.send(ws, frame) catch end
             nothing
         end; auth = ws_auth)
@@ -1245,40 +1245,40 @@ function Recall.mount!(
                 end
                 win_count += 1
                 if max_ws_frames_per_sec > 0 && win_count > max_ws_frames_per_sec
-                    Recall.send_to_client!(recall_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "rate_limited", "errorMessage" => "WebSocket frame rate limit exceeded")))
+                    Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "rate_limited", "errorMessage" => "WebSocket frame rate limit exceeded")))
                     continue
                 end
                 s = String(raw)
                 if ncodeunits(s) > 65536
-                    Recall.send_to_client!(recall_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "frame_too_large", "errorMessage" => "WebSocket frame exceeds 64 KiB limit")))
+                    Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "frame_too_large", "errorMessage" => "WebSocket frame exceeds 64 KiB limit")))
                     continue
                 end
                 msg = try
                     JSON.parse(s)
                 catch
-                    Recall.send_to_client!(recall_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "invalid_json", "errorMessage" => "Malformed JSON frame")))
+                    Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "invalid_json", "errorMessage" => "Malformed JSON frame")))
                     continue
                 end
                 if !(msg isa AbstractDict)
-                    Recall.send_to_client!(recall_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "invalid_frame", "errorMessage" => "Frame must be a JSON object")))
+                    Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "invalid_frame", "errorMessage" => "Frame must be a JSON object")))
                     continue
                 end
-                resp = Recall.handle_sync_message!(
-                    recall_app.broker,
+                resp = Recollect.handle_sync_message!(
+                    recollect_app.broker,
                     cid,
                     msg;
                     auth = ws_auth,
                     dev_mode = dev_mode,
-                    max_row_bytes = recall_app.max_row_bytes,
+                    max_row_bytes = recollect_app.max_row_bytes,
                 )
-                Recall.send_to_client!(recall_app.broker, cid, JSON.json(resp))
+                Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(resp))
             end
         catch
         finally
-            Recall.unregister_client!(recall_app.broker, cid)
+            Recollect.unregister_client!(recollect_app.broker, cid)
         end
     end
-    return recall_app
+    return recollect_app
 end
 
 function _prepare_query_inputs(args::Tuple, kwargs)
@@ -1329,7 +1329,7 @@ Inside a `Therapy.@island`: creates concrete Therapy signals plus separate `load
 and `err::Signal{String}` signals so `WasmTarget.TrimVerifier` stays 100% concrete and static
 `Therapy.build` never touches the database. Supports positional/keyword and reactive `SignalGetter` args.
 """
-function Recall.use_query(::Type{Vector{T}}, fn, args...; kwargs...) where {T}
+function Recollect.use_query(::Type{Vector{T}}, fn, args...; kwargs...) where {T}
     data, _set_data = Therapy.create_signal(T[])
     loading, _set_loading = Therapy.create_signal(true)
     err, _set_err = Therapy.create_signal("")
@@ -1350,7 +1350,7 @@ function Recall.use_query(::Type{Vector{T}}, fn, args...; kwargs...) where {T}
     return (data, loading, err)
 end
 
-function Recall.use_query(::Type{Recall.PageResult{T}}, fn, args...; kwargs...) where {T}
+function Recollect.use_query(::Type{Recollect.PageResult{T}}, fn, args...; kwargs...) where {T}
     items, _ = Therapy.create_signal(T[])
     cursor, _ = Therapy.create_signal("")
     has_more, _ = Therapy.create_signal(false)
@@ -1379,16 +1379,16 @@ function _default_scalar_for(::Type{T}) where {T}
     T === Int32 && return Int32(0)
     T === Int64 && return Int64(0)
     T === Float64 && return 0.0
-    T === Recall.EpochMs && return Recall.EpochMs(0)
-    T <: Recall.Id && return T("00000000000000000000000000")
+    T === Recollect.EpochMs && return Recollect.EpochMs(0)
+    T <: Recollect.Id && return T("00000000000000000000000000")
     T <: Enum && return first(instances(T))
     return nothing
 end
 
-function Recall.use_query(::Type{T}, fn, args...; default = nothing, kwargs...) where {T}
+function Recollect.use_query(::Type{T}, fn, args...; default = nothing, kwargs...) where {T}
     if Nothing <: T
         inner = Base.nonnothingtype(T)
-        if Recall._is_recall_table(inner)
+        if Recollect._is_recollect_table(inner)
             data, _ = Therapy.create_signal(inner[])
             loading, _ = Therapy.create_signal(true)
             err, _ = Therapy.create_signal("")
@@ -1408,11 +1408,11 @@ function Recall.use_query(::Type{T}, fn, args...; default = nothing, kwargs...) 
             ))
             return (data, loading, err)
         end
-        throw(ArgumentError("Unsupported Union return type $T for Recall.use_query; use Vector{T} or pass concrete scalar/table with `default`"))
+        throw(ArgumentError("Unsupported Union return type $T for Recollect.use_query; use Vector{T} or pass concrete scalar/table with `default`"))
     end
     init_val = default === nothing ? _default_scalar_for(T) : convert(T, default)
-    init_val === nothing && throw(ArgumentError("Provide `default` keyword argument for single-row Recall.use_query($T, ...)"))
-    rkind = Recall._is_recall_table(T) ? :table : :scalar
+    init_val === nothing && throw(ArgumentError("Provide `default` keyword argument for single-row Recollect.use_query($T, ...)"))
+    rkind = Recollect._is_recollect_table(T) ? :table : :scalar
     data, _ = Therapy.create_signal(init_val)
     loading, _ = Therapy.create_signal(true)
     err, _ = Therapy.create_signal("")
@@ -1439,7 +1439,7 @@ end
 Ported from SolidJS/Leptos `create_action`: returns a zero-state `MutationHandle`
 safe under Therapy's `_KFH_CAP_*` closure rebinding plus reactive `pending` & `err` signals.
 """
-function Recall.use_mutation(fn::Function)
+function Recollect.use_mutation(fn::Function)
     pending, _set_pending = Therapy.create_signal(false)
     err, _set_err = Therapy.create_signal("")
     udf = String(nameof(fn))
@@ -1451,4 +1451,4 @@ function Recall.use_mutation(fn::Function)
     return (MutationHandle{typeof(fn)}(udf), pending, err)
 end
 
-end # module RecallTherapyExt
+end # module RecollectTherapyExt

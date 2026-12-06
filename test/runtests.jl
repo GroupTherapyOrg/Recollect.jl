@@ -1,6 +1,6 @@
 using Test
 using Aqua
-using Recall
+using Recollect
 using JSON
 using Dates
 using Base64
@@ -39,7 +39,7 @@ end
     @index by_owner_done (owner_id, done, created_at)
 end
 
-const TEST_SCHEMA = Recall.Schema(User, Task)
+const TEST_SCHEMA = Recollect.Schema(User, Task)
 
 @mutation auth = :public function create_test_user(ctx::MutationCtx, id::Id{User}, email::String, name::String)::User
     u = User(id, email, name, ROLE_MEMBER, now_utc_ms())
@@ -88,7 +88,7 @@ end
 
 function ensure_user!(backend, schema, auth::AuthContext)
     uid = Id{User}(auth.uid)
-    existing = Recall.backend_get(backend, schema[User], uid.val)
+    existing = Recollect.backend_get(backend, schema[User], uid.val)
     existing !== nothing && return uid
     run_mutation(backend, schema, create_test_user, uid, auth.email, isempty(auth.name) ? "User" : auth.name)
     return uid
@@ -96,7 +96,7 @@ end
 
 # Incremental migration test schemas (same SQL table name `mig_item` across schema versions)
 module MigV1Mod
-    using Recall
+    using Recollect
     @table struct MigItem
         id::Id{MigItem}
         title::String
@@ -104,7 +104,7 @@ module MigV1Mod
 end
 
 module MigV2Mod
-    using Recall
+    using Recollect
     @table struct MigItem
         id::Id{MigItem}
         title::String
@@ -117,7 +117,7 @@ module MigV2Mod
 end
 
 module MigV3Mod
-    using Recall
+    using Recollect
     @table struct MigItem
         id::Id{MigItem}
         title::String
@@ -126,13 +126,13 @@ module MigV3Mod
 end
 
 module MigV4Mod
-    using Recall
+    using Recollect
     @table struct MigItem
         id::Id{MigItem}
     end
 end
 
-# Island test types for RecallTherapyExt
+# Island test types for RecollectTherapyExt
 @enum IslandTier::Int32 TIER_FREE=0 TIER_PRO=1
 
 struct IslandMeta
@@ -157,10 +157,10 @@ end
     return nothing
 end
 
-@island function TestRecallIsland()
+@island function TestRecollectIsland()
     only_pro, set_only_pro = create_signal(false)
-    notes, loading, err = Recall.use_query(Vector{IslandNote}, list_island_notes; only_pro = only_pro)
-    save_note, pending, mut_err = Recall.use_mutation(save_island_note)
+    notes, loading, err = Recollect.use_query(Vector{IslandNote}, list_island_notes; only_pro = only_pro)
+    save_note, pending, mut_err = Recollect.use_mutation(save_island_note)
     Div(
         Span(loading() ? "loading" : "ready"),
         Span(err()),
@@ -174,7 +174,7 @@ end
 
 include("conformance.jl")
 
-@testset "Recall.jl Core Suite" begin
+@testset "Recollect.jl Core Suite" begin
     @testset "1. Portable Types & RowStyle" begin
         id1 = new_id(Task; ms = Int64(1700000000000))
         id2 = new_id(Task; ms = Int64(1700000000000))
@@ -183,8 +183,8 @@ include("conformance.jl")
         @test id1 != Id{User}(String(id1))
 
         @test utf8_len("🚀 Julia") == 7
-        @test_throws RecallError check_finite(NaN, :x)
-        @test_throws RecallError check_finite(Inf, :x)
+        @test_throws RecollectError check_finite(NaN, :x)
+        @test_throws RecollectError check_finite(Inf, :x)
         @test check_finite(3.14, :x) == 3.14
 
         lo, hi = starts_with_bounds("abc")
@@ -200,7 +200,7 @@ include("conformance.jl")
         raw_sqlite_row = Dict{String, Any}(
             "id" => String(id1),
             "owner_id" => String(new_id(User)),
-            "title" => "Build Recall",
+            "title" => "Build Recollect",
             "done" => Int64(1),
             "priority" => Int64(5),
             "notes" => missing,
@@ -227,11 +227,11 @@ include("conformance.jl")
         v = verify(TEST_SCHEMA; target = :edge)
         @test v["ok"] == true
         @test isempty(v["diagnostics"])
-        @test_throws ArgumentError Recall._validate_ident("_recall_hack", "table")
-        @test_throws ArgumentError Recall._validate_ident("sqlite_master", "table")
-        @test_throws ArgumentError Recall._validate_ident("Bad-Name", "column")
-        @test Recall._camel_to_snake("APIKey") == "api_key"
-        @test Recall._camel_to_snake("UserID") == "user_id"
+        @test_throws ArgumentError Recollect._validate_ident("_recollect_hack", "table")
+        @test_throws ArgumentError Recollect._validate_ident("sqlite_master", "table")
+        @test_throws ArgumentError Recollect._validate_ident("Bad-Name", "column")
+        @test Recollect._camel_to_snake("APIKey") == "api_key"
+        @test Recollect._camel_to_snake("UserID") == "user_id"
 
         # Literal-wrapped defaults compile into default_sql; dynamic calls remain nothing
         td_v2 = table_def(MigV2Mod.MigItem)
@@ -256,7 +256,7 @@ include("conformance.jl")
         catch e
             e
         end
-        @test err isa RecallError && err.code === :unauthenticated && err.status == 401
+        @test err isa RecollectError && err.code === :unauthenticated && err.status == 401
 
         @test run_query(backend, TEST_SCHEMA, public_task_count, Id{User}(u1.uid)).result == 0
 
@@ -271,13 +271,13 @@ include("conformance.jl")
         catch e
             e
         end
-        @test ferr isa RecallError && ferr.code === :forbidden && ferr.status == 403
+        @test ferr isa RecollectError && ferr.code === :forbidden && ferr.status == 403
 
         @test run_action(backend, TEST_SCHEMA, summarize_open_tasks; auth = u1) == "Open tasks: 2"
 
         ctx = QueryCtx(backend, TEST_SCHEMA, u1, Int64(0), now_utc_ms(), ReadSet(), 0, 5000)
-        @test_throws RecallError query(ctx, Task, :nonexistent_idx)
-        @test_throws RecallError query(ctx, Task, :by_owner; eq = (Id{User}(u1.uid),), limit = 1001)
+        @test_throws RecollectError query(ctx, Task, :nonexistent_idx)
+        @test_throws RecollectError query(ctx, Task, :by_owner; eq = (Id{User}(u1.uid),), limit = 1001)
 
         pg = paginate(ctx, Task, :by_owner; eq = (Id{User}(u1.uid),), limit = 1)
         @test length(pg.items) == 1
@@ -291,13 +291,13 @@ include("conformance.jl")
         ensure_user!(backend, TEST_SCHEMA, u1)
         t = run_mutation(backend, TEST_SCHEMA, create_task, "Concurrent"; auth = u1).result
 
-        v0 = Recall.backend_version(backend)
+        v0 = Recollect.backend_version(backend)
         rs = ReadSet()
         push!(rs.entries, ReadEntry("task", "pk", Any[String(t.id)], nothing, nothing))
         run_mutation(backend, TEST_SCHEMA, toggle_task, t.id; auth = u1)
         ws = WriteSet()
         push!(ws.ops, WriteOp(:patch, "task", String(t.id), Dict{String, Any}("done" => Int64(0))))
-        @test_throws OccConflictError Recall.backend_commit_occ(backend, TEST_SCHEMA, v0, rs, ws)
+        @test_throws OccConflictError Recollect.backend_commit_occ(backend, TEST_SCHEMA, v0, rs, ws)
 
         broker = SyncBroker(backend, TEST_SCHEMA)
         pushed_frames = String[]
@@ -329,8 +329,8 @@ include("conformance.jl")
         sub_member = QuerySubscription("q1", "c1", :role_aware_tasks, Any[], Dict{Symbol, Any}(), AuthContext(uid = u1.uid, role = :member, is_owner = false), ReadSet(), "", 0)
         sub_admin = QuerySubscription("q2", "c2", :role_aware_tasks, Any[], Dict{Symbol, Any}(), AuthContext(uid = u1.uid, role = :admin, is_owner = false), ReadSet(), "", 0)
         sub_owner = QuerySubscription("q3", "c3", :role_aware_tasks, Any[], Dict{Symbol, Any}(), AuthContext(uid = u1.uid, role = :member, is_owner = true), ReadSet(), "", 0)
-        @test Recall._dedup_key(sub_member, fdef_role) != Recall._dedup_key(sub_admin, fdef_role)
-        @test Recall._dedup_key(sub_member, fdef_role) != Recall._dedup_key(sub_owner, fdef_role)
+        @test Recollect._dedup_key(sub_member, fdef_role) != Recollect._dedup_key(sub_admin, fdef_role)
+        @test Recollect._dedup_key(sub_member, fdef_role) != Recollect._dedup_key(sub_owner, fdef_role)
 
         # revoke_user! sends ReauthRequired and clears subscriptions
         empty!(pushed_frames)
@@ -349,13 +349,13 @@ include("conformance.jl")
         catch e
             e
         end
-        @test exp_err isa RecallError && exp_err.code === :auth_expired && exp_err.status == 401
+        @test exp_err isa RecollectError && exp_err.code === :auth_expired && exp_err.status == 401
         ws_exp = handle_sync_message!(broker, "c1", Dict("type" => "Ping"); auth = expired_u)
         @test ws_exp["type"] == "ReauthRequired" && ws_exp["reason"] == "token_expired"
     end
 
     @testset "5. Incremental Snapshot Migrations (SQLite + Memory + Postgres DDL)" begin
-        mp_init = Recall.plan(TEST_SCHEMA)
+        mp_init = Recollect.plan(TEST_SCHEMA)
         @test mp_init.safety === :safe_expand
         sqlite_ddl = compile_migration_sql(mp_init, :sqlite)
         pg_ddl = compile_migration_sql(mp_init, :postgres)
@@ -363,10 +363,10 @@ include("conformance.jl")
         @test any(s -> occursin("TIMESTAMPTZ", s) && occursin("JSONB", s), pg_ddl)
 
         # EpochMs(0) default compiles cleanly on both SQLite and Postgres
-        mp_v2_from_v1 = Recall.plan(Recall.Schema(MigV2Mod.MigItem); prev_snapshot = schema_to_dict(Recall.Schema(MigV1Mod.MigItem)))
+        mp_v2_from_v1 = Recollect.plan(Recollect.Schema(MigV2Mod.MigItem); prev_snapshot = schema_to_dict(Recollect.Schema(MigV1Mod.MigItem)))
         @test any(op -> op.kind === :add_column && op.payload["column"]["name"] == "created_zero" && op.safety === :safe_expand, mp_v2_from_v1.ops)
         @test any(op -> op.kind === :add_column && op.payload["column"]["name"] == "dyn_ts" && op.safety === :staged_backfill, mp_v2_from_v1.ops)
-        @test_throws RecallError compile_migration_sql(mp_v2_from_v1, :sqlite)
+        @test_throws RecollectError compile_migration_sql(mp_v2_from_v1, :sqlite)
         sq_staged = compile_migration_sql(mp_v2_from_v1, :sqlite; allow_staged_expand = true)
         pg_staged = compile_migration_sql(mp_v2_from_v1, :postgres; allow_staged_expand = true)
         @test any(s -> occursin("\"created_zero\" INTEGER NOT NULL DEFAULT 0", s), sq_staged)
@@ -376,57 +376,57 @@ include("conformance.jl")
         # Incremental SQLite migrate! across reopen + staged expand -> tighten
         mktempdir() do tmp
             db_path = joinpath(tmp, "mig.sqlite")
-            s1 = Recall.Schema(MigV1Mod.MigItem)
-            s2 = Recall.Schema(MigV2Mod.MigItem)
-            s3 = Recall.Schema(MigV3Mod.MigItem)
-            s4 = Recall.Schema(MigV4Mod.MigItem)
+            s1 = Recollect.Schema(MigV1Mod.MigItem)
+            s2 = Recollect.Schema(MigV2Mod.MigItem)
+            s3 = Recollect.Schema(MigV3Mod.MigItem)
+            s4 = Recollect.Schema(MigV4Mod.MigItem)
 
-            sb1 = Recall.sqlite_backend(db_path, s1)
+            sb1 = Recollect.sqlite_backend(db_path, s1)
             row1_id = new_id(MigV1Mod.MigItem).val
-            r_v1 = Recall.WriteSet()
+            r_v1 = Recollect.WriteSet()
             push!(r_v1.ops, WriteOp(:insert, "mig_item", row1_id, Dict{String, Any}("id" => row1_id, "title" => "row1")))
-            Recall.backend_commit_occ(sb1, s1, Int64(0), ReadSet(), r_v1)
+            Recollect.backend_commit_occ(sb1, s1, Int64(0), ReadSet(), r_v1)
 
             # Adding non-nullable column without constant default MUST fail closed
             st_err = try
-                Recall.migrate!(sb1, s3)
+                Recollect.migrate!(sb1, s3)
                 nothing
             catch e
                 e
             end
-            @test st_err isa RecallError && st_err.code === :staged_backfill_required
+            @test st_err isa RecollectError && st_err.code === :staged_backfill_required
 
             # Staged expand adds nullable column safely
-            res_exp = Recall.migrate!(sb1, s3; allow_staged_expand = true)
+            res_exp = Recollect.migrate!(sb1, s3; allow_staged_expand = true)
             @test res_exp["applied"] == true
 
             # Drop required_note? Keep migrating cleanly by starting a fresh v1 -> v2 DB to test literal defaults
             SQLite.DBInterface.close!(sb1.db)
 
             db_path2 = joinpath(tmp, "mig2.sqlite")
-            sb_a = Recall.sqlite_backend(db_path2, s1)
-            r_a = Recall.WriteSet()
+            sb_a = Recollect.sqlite_backend(db_path2, s1)
+            r_a = Recollect.WriteSet()
             push!(r_a.ops, WriteOp(:insert, "mig_item", row1_id, Dict{String, Any}("id" => row1_id, "title" => "row1")))
-            Recall.backend_commit_occ(sb_a, s1, Int64(0), ReadSet(), r_a)
+            Recollect.backend_commit_occ(sb_a, s1, Int64(0), ReadSet(), r_a)
             SQLite.DBInterface.close!(sb_a.db)
 
-            sb2 = Recall.sqlite_backend(db_path2, s2; allow_staged_expand = true)
-            fetched = Recall.backend_get(sb2, s2[MigV2Mod.MigItem], row1_id)
+            sb2 = Recollect.sqlite_backend(db_path2, s2; allow_staged_expand = true)
+            fetched = Recollect.backend_get(sb2, s2[MigV2Mod.MigItem], row1_id)
             @test fetched !== nothing && fetched["prio"] == 0 && fetched["created_zero"] == 0
             # Backfill staged nullable column, then contract (tighten NOT NULL)
-            RecallSQLiteExt = Base.get_extension(Recall, :RecallSQLiteExt)
-            RecallSQLiteExt._exec_close!(sb2.db, "UPDATE mig_item SET dyn_ts = 0 WHERE dyn_ts IS NULL")
-            tight = Recall.migrate!(sb2, s2)
+            RecollectSQLiteExt = Base.get_extension(Recollect, :RecollectSQLiteExt)
+            RecollectSQLiteExt._exec_close!(sb2.db, "UPDATE mig_item SET dyn_ts = 0 WHERE dyn_ts IS NULL")
+            tight = Recollect.migrate!(sb2, s2)
             @test tight["applied"] == true
             # Re-running migrate! after contract with identical schema is a no-op
-            noop = Recall.migrate!(sb2, s2)
+            noop = Recollect.migrate!(sb2, s2)
             @test noop["applied"] == false
             # Dropping column fails closed without allow_destructive = true, then succeeds cleanly (dropping triggers first!)
-            @test_throws RecallError Recall.migrate!(sb2, s4)
-            res_drop = Recall.migrate!(sb2, s4; allow_destructive = true)
+            @test_throws RecollectError Recollect.migrate!(sb2, s4)
+            res_drop = Recollect.migrate!(sb2, s4; allow_destructive = true)
             @test res_drop["applied"] == true
-            # Verify _recall_migrations persisted history rows
-            mig_count = SQLite.DBInterface.execute(sb2.db, "SELECT COUNT(*) AS cnt FROM _recall_migrations")
+            # Verify _recollect_migrations persisted history rows
+            mig_count = SQLite.DBInterface.execute(sb2.db, "SELECT COUNT(*) AS cnt FROM _recollect_migrations")
             cnt_row = first(mig_count)
             @test Int(cnt_row.cnt) >= 4
             SQLite.DBInterface.close!(sb2.db)
@@ -435,7 +435,7 @@ include("conformance.jl")
 
     @testset "6. DevServer, HTTP 400 Arity Check, auth=:internal, & Row Caps" begin
         backend = MemoryBackend(TEST_SCHEMA)
-        app = RecallApp(backend, TEST_SCHEMA; max_row_bytes = 256)
+        app = RecollectApp(backend, TEST_SCHEMA; max_row_bytes = 256)
         st = status_payload(app)
         @test st["ok"] == true
 
@@ -486,13 +486,13 @@ include("conformance.jl")
             "fk_table" => nothing,
         )
         sqli_mp = MigrationPlan("a", "b", [MigrationOp(:add_column, :safe_expand, "task", Dict{String, Any}("column" => sqli_col), "sqli")], :safe_expand, String[])
-        @test_throws RecallError compile_migration_sql(sqli_mp, :sqlite)
+        @test_throws RecollectError compile_migration_sql(sqli_mp, :sqlite)
 
         alter_mp = MigrationPlan("a", "b", [MigrationOp(:alter_column_type, :staged_backfill, "task", Dict{String, Any}("from" => Dict("name" => "x", "type" => "str"), "to" => Dict("name" => "x", "type" => "i64")), "alter")], :staged_backfill, String[])
-        @test_throws RecallError compile_migration_sql(alter_mp, :sqlite)
+        @test_throws RecollectError compile_migration_sql(alter_mp, :sqlite)
 
         backend = MemoryBackend(TEST_SCHEMA)
-        app = RecallApp(backend, TEST_SCHEMA)
+        app = RecollectApp(backend, TEST_SCHEMA)
         u1 = AuthContext(uid = String(new_id(User)), email = "sec@test.io")
         ensure_user!(backend, TEST_SCHEMA, u1)
         code_kw, body_kw = handle_rpc_request(
@@ -502,19 +502,19 @@ include("conformance.jl")
         )
         @test code_kw == 400 && body_kw["errorCode"] == "unknown_kwarg"
 
-        @test_throws RecallError lift_value(Bool, "garbage")
-        @test Recall._serialize_query_result(Dict("a" => 1)) == Dict{String, Any}("a" => 1)
-        @test Recall._serialize_query_result(em) == em.ms
+        @test_throws RecollectError lift_value(Bool, "garbage")
+        @test Recollect._serialize_query_result(Dict("a" => 1)) == Dict{String, Any}("a" => 1)
+        @test Recollect._serialize_query_result(em) == em.ms
 
         for i in 1:5
             run_mutation(backend, TEST_SCHEMA, create_task, "Item $i"; auth = u1)
         end
-        res_p1 = Recall.backend_with_snapshot(backend) do ver
+        res_p1 = Recollect.backend_with_snapshot(backend) do ver
             ctx = QueryCtx(backend, TEST_SCHEMA, u1, ver, now_utc_ms(), ReadSet(), 0, 5000)
             paginate(ctx, Task, :by_owner; eq = (Id{User}(u1.uid),), order = :asc, limit = 2)
         end
         @test length(res_p1.items) == 2 && res_p1.has_more && res_p1.next_cursor !== nothing
-        res_p2 = Recall.backend_with_snapshot(backend) do ver
+        res_p2 = Recollect.backend_with_snapshot(backend) do ver
             ctx = QueryCtx(backend, TEST_SCHEMA, u1, ver, now_utc_ms(), ReadSet(), 0, 5000)
             paginate(ctx, Task, :by_owner; eq = (Id{User}(u1.uid),), cursor = res_p1.next_cursor, order = :asc, limit = 2)
         end
@@ -522,7 +522,7 @@ include("conformance.jl")
         @test isempty(intersect([t.id for t in res_p1.items], [t.id for t in res_p2.items]))
 
         t1 = res_p1.items[1]
-        @test_throws RecallError begin
+        @test_throws RecollectError begin
             mctx = MutationCtx(backend, TEST_SCHEMA, u1, Int64(0), now_utc_ms(), ReadSet(), WriteSet(), Dict{Tuple{String, String}, Union{Nothing, Dict{String, Any}}}(), 0, 100, 100)
             patch!(mctx, t1; nonexistent_col = "x")
         end
@@ -532,28 +532,28 @@ include("conformance.jl")
         rs = ReadSet()
         push!(rs.entries, ReadEntry("task", "pk", Any[t1.id.val], nothing, nothing))
         ws = WriteSet()
-        @test_throws OccConflictError Recall.backend_commit_occ(backend, TEST_SCHEMA, stale_ver, rs, ws)
+        @test_throws OccConflictError Recollect.backend_commit_occ(backend, TEST_SCHEMA, stale_ver, rs, ws)
     end
 
     @testset "8. Cross-Backend Conformance (Memory + SQLite [+ Postgres])" begin
         run_backend_conformance_tests((schema; changelog_retention = 2048) -> MemoryBackend(schema; changelog_retention = changelog_retention), "MemoryBackend")
-        run_backend_conformance_tests((schema; changelog_retention = 2048) -> Recall.sqlite_backend(":memory:", schema; changelog_retention = changelog_retention), "SQLiteBackend")
-        if haskey(ENV, "RECALL_TEST_PG_DSN") && !isempty(strip(ENV["RECALL_TEST_PG_DSN"]))
-            pg_dsn = strip(ENV["RECALL_TEST_PG_DSN"])
+        run_backend_conformance_tests((schema; changelog_retention = 2048) -> Recollect.sqlite_backend(":memory:", schema; changelog_retention = changelog_retention), "SQLiteBackend")
+        if haskey(ENV, "RECOLLECT_TEST_PG_DSN") && !isempty(strip(ENV["RECOLLECT_TEST_PG_DSN"]))
+            pg_dsn = strip(ENV["RECOLLECT_TEST_PG_DSN"])
             run_backend_conformance_tests((schema; changelog_retention = 2048) -> begin
-                b = Recall.postgres_backend(pg_dsn, schema; changelog_retention = changelog_retention)
+                b = Recollect.postgres_backend(pg_dsn, schema; changelog_retention = changelog_retention)
                 Postgres.with_connection(b.pool) do conn
-                    Postgres.DBInterface.execute(conn, "TRUNCATE TABLE conf_record, conf_owner, _recall_changelog CASCADE;")
-                    Postgres.DBInterface.execute(conn, "UPDATE _recall_meta SET val = '0' WHERE key IN ('commit_ver', 'min_retained_seq');")
+                    Postgres.DBInterface.execute(conn, "TRUNCATE TABLE conf_record, conf_owner, _recollect_changelog CASCADE;")
+                    Postgres.DBInterface.execute(conn, "UPDATE _recollect_meta SET val = '0' WHERE key IN ('commit_ver', 'min_retained_seq');")
                 end
                 b
             end, "PostgresBackend")
         end
     end
 
-    @testset "9. RecallClient RPC Lifting & Error Handling" begin
+    @testset "9. RecollectClient RPC Lifting & Error Handling" begin
         backend = MemoryBackend(TEST_SCHEMA)
-        app = RecallApp(backend, TEST_SCHEMA)
+        app = RecollectApp(backend, TEST_SCHEMA)
         u1 = AuthContext(uid = String(new_id(User)), email = "cli@test.io")
         ensure_user!(backend, TEST_SCHEMA, u1)
         t1 = run_mutation(backend, TEST_SCHEMA, create_task, "Client Task 1"; auth = u1).result
@@ -603,7 +603,7 @@ include("conformance.jl")
         end
 
         try
-            cli = RecallClient("http://127.0.0.1:$port")
+            cli = RecollectClient("http://127.0.0.1:$port")
             # Union{Task, Nothing}: present and missing
             got1 = call_query(cli, :rpc_get_opt, t1.id; return_type = Union{Task, Nothing})
             @test got1 isa Task && got1.id == t1.id
@@ -628,29 +628,29 @@ include("conformance.jl")
             catch e
                 e
             end
-            @test err_400 isa RecallError && err_400.code === :invalid_args && err_400.status == 400
+            @test err_400 isa RecollectError && err_400.code === :invalid_args && err_400.status == 400
         finally
             srv_running[] = false
             try close(srv) catch end
         end
     end
 
-    @testset "10. RecallWasmExt Edge Bundle & allow_destructive Propagation" begin
-        @test Base.get_extension(Recall, :RecallWasmExt) !== nothing
+    @testset "10. RecollectWasmExt Edge Bundle & allow_destructive Propagation" begin
+        @test Base.get_extension(Recollect, :RecollectWasmExt) !== nothing
         edge_fn(a::Int64, b::Int64)::Int64 = a + b
         mktempdir() do out
-            s1 = Recall.Schema(MigV1Mod.MigItem)
-            b1 = Recall.compile_edge_bundle(s1, [(:edge_fn, edge_fn, (Int64, Int64), "query", "public")], out)
+            s1 = Recollect.Schema(MigV1Mod.MigItem)
+            b1 = Recollect.compile_edge_bundle(s1, [(:edge_fn, edge_fn, (Int64, Int64), "query", "public")], out)
             @test isfile(joinpath(out, "edge_fn.wasm"))
             @test read(joinpath(out, "edge_fn.wasm"))[1:4] == UInt8[0x00, 0x61, 0x73, 0x6d]
             @test b1["format_version"] == 1
 
             # Destructive migration blocked by default
-            s_empty = Recall.Schema()
-            @test_throws RecallError Recall.compile_edge_bundle(s_empty, Any[], out; prev_snapshot = schema_to_dict(s1))
+            s_empty = Recollect.Schema()
+            @test_throws RecollectError Recollect.compile_edge_bundle(s_empty, Any[], out; prev_snapshot = schema_to_dict(s1))
 
             # allow_destructive = true propagates per-op "allow_destructive" => true
-            b2 = Recall.compile_edge_bundle(s_empty, Any[], out; prev_snapshot = schema_to_dict(s1), allow_destructive = true)
+            b2 = Recollect.compile_edge_bundle(s_empty, Any[], out; prev_snapshot = schema_to_dict(s1), allow_destructive = true)
             ops = b2["migration"]["ops"]
             @test length(ops) == 1
             @test ops[1]["kind"] == "drop_table"
@@ -658,12 +658,12 @@ include("conformance.jl")
         end
     end
 
-    @testset "11. RecallTherapyExt WS Chunking, Locking, Origin, & Island Compilation" begin
-        ext = Base.get_extension(Recall, :RecallTherapyExt)
+    @testset "11. RecollectTherapyExt WS Chunking, Locking, Origin, & Island Compilation" begin
+        ext = Base.get_extension(Recollect, :RecollectTherapyExt)
         @test ext !== nothing
 
         # Verify client JS invariants: <=32 chunking in flushMods & onopen, stale endVersion drop, jitter + online
-        js = ext.recall_client_js()
+        js = ext.recollect_client_js()
         @test occursin("splice(0, 32)", js)
         @test occursin("i += 32", js)
         @test occursin("msg.endVersion < lastSeq", js)
@@ -702,7 +702,7 @@ include("conformance.jl")
         @sync begin
             for i in 1:10
                 Threads.@spawn begin
-                    Recall.send_to_client!(broker, "c_chunk", JSON.json(Dict("type" => "Pong", "n" => i)))
+                    Recollect.send_to_client!(broker, "c_chunk", JSON.json(Dict("type" => "Pong", "n" => i)))
                     run_mutation(backend, TEST_SCHEMA, create_task, "Conc $i"; auth = u1)
                 end
             end
@@ -711,8 +711,8 @@ include("conformance.jl")
 
         # Verify bounded _QUERY_BINDINGS / _MUTATION_BINDINGS (never leaks unboundedly across SSR)
         for _ in 1:2100
-            Recall.use_query(Vector{IslandNote}, list_island_notes)
-            Recall.use_mutation(save_island_note)
+            Recollect.use_query(Vector{IslandNote}, list_island_notes)
+            Recollect.use_mutation(save_island_note)
         end
         @test length(ext._QUERY_BINDINGS) <= ext._MAX_BINDINGS
         @test length(ext._MUTATION_BINDINGS) <= ext._MAX_BINDINGS
@@ -725,38 +725,38 @@ include("conformance.jl")
         ex_bytes = ext._pull_field_expr(Vector{UInt8}, Int32(4), :_r)
         @test occursin("_rc_pull_bytes", string(ex_bytes))
 
-        # Regression test: Recall.Id{T}(s) must compile cleanly under WasmTarget without dynamic Type formatting
+        # Regression test: Recollect.Id{T}(s) must compile cleanly under WasmTarget without dynamic Type formatting
         function _test_id_ctor(s::String)::Int64
-            id = Recall.Id{Task}(s)
+            id = Recollect.Id{Task}(s)
             return Int64(ncodeunits(id.val))
         end
         id_wasm = WasmTarget.compile(_test_id_ctor, (String,); optimize = false)
         @test id_wasm[1:4] == UInt8[0x00, 0x61, 0x73, 0x6d]
 
         # Regression test: Dates.TimeType subtypes (including Postgres Durations.Timestamp) lift cleanly to EpochMs
-        @test Recall.lift_value(EpochMs, Dates.Date(2026, 12, 5)) == EpochMs(Dates.DateTime(2026, 12, 5))
-        @test Recall.lift_value(EpochMs, Dates.DateTime(2026, 12, 5, 10, 0, 0, 123)).ms == EpochMs(Dates.DateTime(2026, 12, 5, 10, 0, 0, 123)).ms
+        @test Recollect.lift_value(EpochMs, Dates.Date(2026, 12, 5)) == EpochMs(Dates.DateTime(2026, 12, 5))
+        @test Recollect.lift_value(EpochMs, Dates.DateTime(2026, 12, 5, 10, 0, 0, 123)).ms == EpochMs(Dates.DateTime(2026, 12, 5, 10, 0, 0, 123)).ms
 
         # Regression test: destructive table drops emit children before FK parents and CASCADE on Postgres
-        prev_fk_snap = Recall.schema_to_dict(TEST_SCHEMA) # Task has FK owner_id -> User
-        empty_schema = Recall.Schema()
-        mp_drop = Recall.plan(empty_schema; prev_snapshot = prev_fk_snap)
+        prev_fk_snap = Recollect.schema_to_dict(TEST_SCHEMA) # Task has FK owner_id -> User
+        empty_schema = Recollect.Schema()
+        mp_drop = Recollect.plan(empty_schema; prev_snapshot = prev_fk_snap)
         drop_ops = [op.table for op in mp_drop.ops if op.kind === :drop_table]
         @test findfirst(==("task"), drop_ops) < findfirst(==("user"), drop_ops)
-        pg_drop_sql = Recall.compile_migration_sql(mp_drop, :postgres; allow_destructive = true)
+        pg_drop_sql = Recollect.compile_migration_sql(mp_drop, :postgres; allow_destructive = true)
         @test any(s -> s == "DROP TABLE IF EXISTS \"task\" CASCADE;", pg_drop_sql)
         @test any(s -> s == "DROP TABLE IF EXISTS \"user\" CASCADE;", pg_drop_sql)
         @test findfirst(s -> occursin("\"task\"", s), pg_drop_sql) < findfirst(s -> occursin("\"user\"", s), pg_drop_sql)
 
         # Verify mount! + HostExtension + Therapy.compile_island WasmGC compilation when Therapy HostExtension is active
-        rapp = RecallApp(backend, TEST_SCHEMA)
+        rapp = RecollectApp(backend, TEST_SCHEMA)
         tapp = Therapy.App(; title = "Ext Compile Test")
-        Recall.mount!(tapp, rapp)
+        Recollect.mount!(tapp, rapp)
         if isdefined(Therapy, :HostExtension) && isdefined(Therapy, :compile_island)
-            out_isl = Therapy.compile_island(:TestRecallIsland; optimize_wasm = false)
+            out_isl = Therapy.compile_island(:TestRecollectIsland; optimize_wasm = false)
             @test !isempty(out_isl.wasm_bytes)
             @test out_isl.wasm_bytes[1:4] == UInt8[0x00, 0x61, 0x73, 0x6d]
-            @test occursin("window.__recall.subscribe", out_isl.js)
+            @test occursin("window.__recollect.subscribe", out_isl.js)
             @test occursin("only_pro", out_isl.js)
             @test occursin("_rcRefresh", out_isl.js)
         end
@@ -764,5 +764,5 @@ include("conformance.jl")
 end
 
 @testset "Aqua.jl Package Quality" begin
-    Aqua.test_all(Recall)
+    Aqua.test_all(Recollect)
 end

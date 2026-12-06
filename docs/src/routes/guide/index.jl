@@ -20,7 +20,7 @@ function GuidePage()
                 H1(:class => "rc-display text-3xl sm:text-4xl", "Architecture & Guarantees"),
                 P(
                     :class => "rc-lede",
-                    "Every primitive in Recall.jl obeys the same contract across Memory, SQLite, Postgres, and Cloudflare Durable Object SQLite.",
+                    "Every primitive in Recollect.jl obeys the same contract across Memory, SQLite, Postgres, and Cloudflare Durable Object SQLite.",
                 ),
             ),
             Section(
@@ -29,7 +29,7 @@ function GuidePage()
                 H2(:class => "rc-h2", "Portable Types & Foreign Keys"),
                 P(
                     :class => "rc-prose",
-                    "Recall.jl restricts table columns to a portable, statically checked universe that maps cleanly to SQLite STRICT tables, Postgres typed columns, JSON wire frames, and WasmGC structs.",
+                    "Recollect.jl restricts table columns to a portable, statically checked universe that maps cleanly to SQLite STRICT tables, Postgres typed columns, JSON wire frames, and WasmGC structs.",
                 ),
                 Div(
                     :class => "rc-table-wrap",
@@ -39,7 +39,7 @@ function GuidePage()
                         Tbody(
                             Tr(Td(Code(:class => "rc-code", "Id{T}")), Td("26-char Crockford Base32 ULIDv7 primary or foreign key. Foreign-key references to other tables are checked on insert/delete across Memory, SQLite, and Postgres.")),
                             Tr(Td(Code(:class => "rc-code", "EpochMs")), Td("Int64 UTC milliseconds since Unix epoch (stored as INTEGER in SQLite, TIMESTAMPTZ in Postgres).")),
-                            Tr(Td(Code(:class => "rc-code", "Int32 / Int64 / Float64 / Bool")), Td("Numeric scalars. Non-finite Float64 (NaN, Inf) is rejected fail-closed with RecallError(:non_finite_float).")),
+                            Tr(Td(Code(:class => "rc-code", "Int32 / Int64 / Float64 / Bool")), Td("Numeric scalars. Non-finite Float64 (NaN, Inf) is rejected fail-closed with RecollectError(:non_finite_float).")),
                             Tr(Td(Code(:class => "rc-code", "String / Vector{UInt8}")), Td("UTF-8 text and raw binary blobs (BLOB / BYTEA, base64-encoded on canonical JSON wire frames).")),
                             Tr(Td(Code(:class => "rc-code", "@enum / JSONValue{T}")), Td("Integer-backed enums and typed structured JSON payloads (TEXT / JSONB).")),
                             Tr(Td(Code(:class => "rc-code", "Union{T, Nothing}")), Td("Explicit nullable columns with SQL NULL parity.")),
@@ -53,7 +53,7 @@ function GuidePage()
                 H2(:class => "rc-h2", "Index Queries & Keyset Pagination"),
                 P(
                     :class => "rc-prose",
-                    "Recall.jl forbids full-table scans in user queries. Every call to ",
+                    "Recollect.jl forbids full-table scans in user queries. Every call to ",
                     Code(:class => "rc-code", "query"),
                     ", ",
                     Code(:class => "rc-code", "paginate"),
@@ -129,12 +129,12 @@ batch = get_many(ctx, Task, [id1, id2, id3])"""),
                 H2(:class => "rc-h2", "Snapshot-Diff Migrations"),
                 P(
                     :class => "rc-prose",
-                    "Recall.jl persists the active ",
+                    "Recollect.jl persists the active ",
                     Code(:class => "rc-code", "schema_snapshot"),
                     " and applied migration history in ",
-                    Code(:class => "rc-code", "_recall_migrations"),
+                    Code(:class => "rc-code", "_recollect_migrations"),
                     ". Calling ",
-                    Code(:class => "rc-code", "Recall.migrate!(backend, schema)"),
+                    Code(:class => "rc-code", "Recollect.migrate!(backend, schema)"),
                     " diffs the new schema against the persisted snapshot and classifies every operation:",
                 ),
                 Div(
@@ -149,8 +149,8 @@ batch = get_many(ctx, Task, [id1, id2, id3])"""),
                         ),
                     ),
                 ),
-                CodeBlock("""plan = Recall.plan(SCHEMA; prev_snapshot = current_snapshot)
-Recall.migrate!(backend, SCHEMA; allow_destructive = false, allow_staged_expand = false)"""),
+                CodeBlock("""plan = Recollect.plan(SCHEMA; prev_snapshot = current_snapshot)
+Recollect.migrate!(backend, SCHEMA; allow_destructive = false, allow_staged_expand = false)"""),
             ),
             Section(
                 :id => "sync",
@@ -168,7 +168,7 @@ Recall.migrate!(backend, SCHEMA; allow_destructive = false, allow_staged_expand 
                     " frames over per-client locked WebSockets (chunking reconnect batches to at most 32 modifications per frame).",
                 ),
                 CodeBlock("""# Immediately terminate a user's live subscriptions on logout or role downgrade
-Recall.revoke_user!(broker, user_uid)  # removes subs and sends ReauthRequired"""),
+Recollect.revoke_user!(broker, user_uid)  # removes subs and sends ReauthRequired"""),
             ),
             Section(
                 :id => "auth",

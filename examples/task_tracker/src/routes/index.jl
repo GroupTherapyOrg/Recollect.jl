@@ -1,4 +1,4 @@
-const RECALL_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="28" height="28" aria-hidden="true"><rect x="6" y="6" width="88" height="88" rx="18" fill="#FBF8F1" stroke="#211C16" stroke-width="5"/><path d="M22 33 C22 25.5 34.5 21 50 21 C65.5 21 78 25.5 78 33 L78 67 C78 74.5 65.5 79 50 79 C34.5 79 22 74.5 22 67 Z" fill="#FBF8F1" stroke="#211C16" stroke-width="5" stroke-linejoin="round"/><ellipse cx="50" cy="33" rx="28" ry="10.5" fill="#9558B2" stroke="#211C16" stroke-width="5"/><path d="M22 50 C22 57 34.5 61 50 61 C65.5 61 78 57 78 50" fill="none" stroke="#211C16" stroke-width="5" stroke-linecap="round"/><circle cx="71" cy="70" r="8.5" fill="#4aa34e" stroke="#211C16" stroke-width="4.5"/></svg>"""
+const RECOLLECT_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="28" height="28" aria-hidden="true"><rect x="6" y="6" width="88" height="88" rx="18" fill="#FBF8F1" stroke="#211C16" stroke-width="5"/><path d="M22 33 C22 25.5 34.5 21 50 21 C65.5 21 78 25.5 78 33 L78 67 C78 74.5 65.5 79 50 79 C34.5 79 22 74.5 22 67 Z" fill="#FBF8F1" stroke="#211C16" stroke-width="5" stroke-linejoin="round"/><ellipse cx="50" cy="33" rx="28" ry="10.5" fill="#9558B2" stroke="#211C16" stroke-width="5"/><path d="M22 50 C22 57 34.5 61 50 61 C65.5 61 78 57 78 50" fill="none" stroke="#211C16" stroke-width="5" stroke-linecap="round"/><circle cx="71" cy="70" r="8.5" fill="#4aa34e" stroke="#211C16" stroke-width="4.5"/></svg>"""
 
 const TASK_TRACKER_CSS = """
   :root {
@@ -120,7 +120,7 @@ const TASK_TRACKER_JS = raw"""
   function renderPanel() {
     if (activeTab === 'frames') {
       if (!frameLog.length) {
-        panelEl.textContent = 'Waiting for WebSocket frames on /_recall/ws...';
+        panelEl.textContent = 'Waiting for WebSocket frames on /_recollect/ws...';
       } else {
         panelEl.textContent = frameLog.map(function(entry) {
           return entry.time + '  ' + (entry.dir === 'out' ? 'CLIENT -> SERVER' : 'SERVER -> CLIENT') + '  ' + JSON.stringify(entry.msg);
@@ -128,23 +128,23 @@ const TASK_TRACKER_JS = raw"""
       }
     } else if (activeTab === 'ddl') {
       if (!schemaCache) {
-        panelEl.textContent = 'Loading generated DDL from /_recall/schema...';
+        panelEl.textContent = 'Loading generated DDL from /_recollect/schema...';
       } else {
         panelEl.textContent =
           '-- SQLite STRICT DDL\n' + (schemaCache.sqlite_ddl || []).join('\n') +
           '\n\n-- PostgreSQL DDL\n' + (schemaCache.postgres_ddl || []).join('\n');
       }
     } else if (activeTab === 'status') {
-      panelEl.textContent = statusCache ? JSON.stringify(statusCache, null, 2) : 'Loading /_recall/status...';
+      panelEl.textContent = statusCache ? JSON.stringify(statusCache, null, 2) : 'Loading /_recollect/status...';
     }
   }
 
   function refreshMeta() {
-    fetch('/_recall/status').then(function(r){ return r.json(); }).then(function(j){
+    fetch('/_recollect/status').then(function(r){ return r.json(); }).then(function(j){
       statusCache = j;
       if (activeTab === 'status') renderPanel();
     }).catch(function(){});
-    fetch('/_recall/schema').then(function(r){ return r.json(); }).then(function(j){
+    fetch('/_recollect/schema').then(function(r){ return r.json(); }).then(function(j){
       schemaCache = j;
       if (activeTab === 'ddl') renderPanel();
     }).catch(function(){});
@@ -175,7 +175,7 @@ const TASK_TRACKER_JS = raw"""
 
   function bindSubscription() {
     if (currentSub) currentSub.unsub();
-    currentSub = window.__recall.subscribe(
+    currentSub = window.__recollect.subscribe(
       'list_tasks',
       [],
       { only_open: onlyOpen },
@@ -190,14 +190,14 @@ const TASK_TRACKER_JS = raw"""
     );
   }
 
-  window.__recall.onStatus(function(state, seq) {
+  window.__recollect.onStatus(function(state, seq) {
     statusEl.textContent = state;
     verEl.textContent = 'v' + seq;
     if (state === 'connected') dotEl.classList.add('live');
     else dotEl.classList.remove('live');
   });
 
-  window.__recall.onFrame(function(dir, msg) {
+  window.__recollect.onFrame(function(dir, msg) {
     var d = new Date();
     var ts = d.toTimeString().slice(0, 8);
     frameLog.unshift({ time: ts, dir: dir, msg: msg });
@@ -213,7 +213,7 @@ const TASK_TRACKER_JS = raw"""
     var notes = notesInput.value.trim();
     if (!title) return;
     errEl.textContent = '';
-    window.__recall.mutate('add_task', [title], notes ? { notes: notes } : {}).then(function() {
+    window.__recollect.mutate('add_task', [title], notes ? { notes: notes } : {}).then(function() {
       titleInput.value = '';
       notesInput.value = '';
       titleInput.focus();
@@ -226,7 +226,7 @@ const TASK_TRACKER_JS = raw"""
     if (ev.target.type !== 'checkbox') return;
     var li = ev.target.closest('li.task');
     if (!li) return;
-    window.__recall.mutate('toggle_task', [li.dataset.id], {}).catch(function(e) {
+    window.__recollect.mutate('toggle_task', [li.dataset.id], {}).catch(function(e) {
       errEl.textContent = e.message;
     });
   });
@@ -235,7 +235,7 @@ const TASK_TRACKER_JS = raw"""
     if (ev.target.dataset.action !== 'delete') return;
     var li = ev.target.closest('li.task');
     if (!li) return;
-    window.__recall.mutate('delete_task', [li.dataset.id], {}).catch(function(e) {
+    window.__recollect.mutate('delete_task', [li.dataset.id], {}).catch(function(e) {
       errEl.textContent = e.message;
     });
   });
@@ -273,9 +273,9 @@ function IndexPage()
         RawHtml("<style>$(TASK_TRACKER_CSS)</style>"),
         Header(
             Div(:class => "brand",
-                RawHtml(RECALL_SVG),
+                RawHtml(RECOLLECT_SVG),
                 Div(
-                    H1("Recall.jl Task Tracker"),
+                    H1("Recollect.jl Task Tracker"),
                     Span("Typed Julia tables, OCC mutations, and live WebSocket sync"),
                 ),
             ),
@@ -290,8 +290,8 @@ function IndexPage()
             "Every row below is backed by ", Strong("@table struct Task"),
             " in Julia. Open a second browser tab, switch one tab to ",
             Strong("Open only"),
-            ", and toggle any checkbox to watch Recall push the update over ",
-            Code("/_recall/ws"),
+            ", and toggle any checkbox to watch Recollect push the update over ",
+            Code("/_recollect/ws"),
             " in real time.",
         ),
         Form(:id => "add-form", :class => "add-form",
@@ -310,14 +310,14 @@ function IndexPage()
         Ul(:id => "task-list", :class => "tasks"),
         Section(:class => "inspector",
             Div(:class => "inspector-head",
-                H2("Live Recall Inspector"),
+                H2("Live Recollect Inspector"),
                 Div(:class => "tabs",
                     Button(:type => "button", :class => "ghost active", Symbol("data-tab") => "frames", "Wire frames"),
                     Button(:type => "button", :class => "ghost", Symbol("data-tab") => "ddl", "Compiled DDL"),
-                    Button(:type => "button", :class => "ghost", Symbol("data-tab") => "status", "/_recall/status"),
+                    Button(:type => "button", :class => "ghost", Symbol("data-tab") => "status", "/_recollect/status"),
                 ),
             ),
-            Pre(:id => "inspector-panel", :class => "panel", "Connecting to /_recall/ws..."),
+            Pre(:id => "inspector-panel", :class => "panel", "Connecting to /_recollect/ws..."),
         ),
         RawHtml("<script>$(TASK_TRACKER_JS)</script>"),
     )

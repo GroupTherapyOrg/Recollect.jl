@@ -20,7 +20,7 @@ function GettingStartedPage()
                 H1(:class => "rc-display text-3xl sm:text-4xl", "Up and running in five minutes"),
                 P(
                     :class => "rc-lede",
-                    "Install Recall.jl, declare typed tables and indexes, execute transactional queries and mutations, and bind live subscriptions to a Therapy.jl UI.",
+                    "Install Recollect.jl, declare typed tables and indexes, execute transactional queries and mutations, and bind live subscriptions to a Therapy.jl UI.",
                 ),
             ),
             Section(
@@ -29,16 +29,16 @@ function GettingStartedPage()
                 H2(:class => "rc-h2", "Installation"),
                 P(
                     :class => "rc-prose",
-                    "Recall.jl targets Julia 1.12+ and keeps core dependencies pure Julia. Add optional backend or UI packages only when you want their extensions.",
+                    "Recollect.jl targets Julia 1.12+ and keeps core dependencies pure Julia. Add optional backend or UI packages only when you want their extensions.",
                 ),
                 CodeBlock("""using Pkg
-Pkg.add("Recall")
+Pkg.add("Recollect")
 
 # Optional extensions loaded automatically when imported:
-# Pkg.add("SQLite")     # RecallSQLiteExt
-# Pkg.add("Postgres")   # RecallPostgresExt
-# Pkg.add("Therapy")    # RecallTherapyExt
-# Pkg.add("WasmTarget") # RecallWasmExt"""),
+# Pkg.add("SQLite")     # RecollectSQLiteExt
+# Pkg.add("Postgres")   # RecollectPostgresExt
+# Pkg.add("Therapy")    # RecollectTherapyExt
+# Pkg.add("WasmTarget") # RecollectWasmExt"""),
             ),
             Section(
                 :id => "define-schema",
@@ -56,7 +56,7 @@ Pkg.add("Recall")
                     Code(:class => "rc-code", "@unique"),
                     ".",
                 ),
-                CodeBlock("""using Recall
+                CodeBlock("""using Recollect
 
 @enum Role::Int32 ROLE_MEMBER=0 ROLE_ADMIN=1
 
@@ -80,7 +80,7 @@ end
     @index by_owner_done (owner_id, done, created_at)
 end
 
-const SCHEMA = Recall.Schema(User, Task)"""),
+const SCHEMA = Recollect.Schema(User, Task)"""),
             ),
             Section(
                 :id => "functions",
@@ -103,7 +103,7 @@ end
 
 @mutation function complete_task(ctx::MutationCtx, task_id::Id{Task})
     task = get!(ctx, Task, task_id)
-    task.owner_id == Id{User}(ctx.auth.uid) || throw(RecallError(:forbidden, "Not your task"))
+    task.owner_id == Id{User}(ctx.auth.uid) || throw(RecollectError(:forbidden, "Not your task"))
     return patch!(ctx, Task, task_id; done = true)
 end
 
@@ -126,10 +126,10 @@ end"""),
                     Code(:class => "rc-code", "PostgresBackend"),
                     " without changing a single query or mutation.",
                 ),
-                CodeBlock("""using SQLite, Recall
+                CodeBlock("""using SQLite, Recollect
 
-backend = Recall.sqlite_backend("app.db", SCHEMA)
-Recall.migrate!(backend, SCHEMA)
+backend = Recollect.sqlite_backend("app.db", SCHEMA)
+Recollect.migrate!(backend, SCHEMA)
 
 auth = AuthContext(uid = String(new_id(User)), email = "ada@example.com")
 ensure_user!(backend, SCHEMA, auth)
@@ -146,24 +146,24 @@ page = run_query(backend, SCHEMA, open_tasks; auth = auth)"""),
                     "When both ",
                     Code(:class => "rc-code", "Therapy"),
                     " and ",
-                    Code(:class => "rc-code", "Recall"),
+                    Code(:class => "rc-code", "Recollect"),
                     " are loaded, ",
-                    Code(:class => "rc-code", "RecallTherapyExt"),
+                    Code(:class => "rc-code", "RecollectTherapyExt"),
                     " wires HTTP RPC, WebSocket sync, and reactive ",
                     Code(:class => "rc-code", "use_query"),
                     " / ",
                     Code(:class => "rc-code", "use_mutation"),
                     " bindings straight into compiled WasmGC islands.",
                 ),
-                CodeBlock("""using Therapy, Recall
+                CodeBlock("""using Therapy, Recollect
 
-recall_app = RecallApp(backend, SCHEMA)
+recollect_app = RecollectApp(backend, SCHEMA)
 app = Therapy.App(; title = "Task Tracker")
-Recall.mount!(app, recall_app)
+Recollect.mount!(app, recollect_app)
 
 @island function TaskList()
-    tasks = Recall.use_query(Vector{Task}, list_tasks; only_open = false)
-    add! = Recall.use_mutation(add_task)
+    tasks = Recollect.use_query(Vector{Task}, list_tasks; only_open = false)
+    add! = Recollect.use_mutation(add_task)
     # ... render reactive DOM driven by WasmGC signals ...
 end"""),
             ),
@@ -173,15 +173,15 @@ end"""),
                 H2(:class => "rc-h2", "Remote Julia Client"),
                 P(
                     :class => "rc-prose",
-                    "Call any deployed Recall server from notebooks, scripts, or CLI tools with ",
-                    Code(:class => "rc-code", "RecallClient"),
+                    "Call any deployed Recollect server from notebooks, scripts, or CLI tools with ",
+                    Code(:class => "rc-code", "RecollectClient"),
                     " (backed by Julia stdlib ",
                     Code(:class => "rc-code", "Downloads.jl"),
                     ").",
                 ),
-                CodeBlock("""client = RecallClient("https://tasks.example.com"; token = ENV["RECALL_TOKEN"])
-rows = Recall.rpc_query(client, "list_tasks"; kwargs = Dict("only_open" => true))
-Recall.rpc_mutation(client, "add_task", ["Review benchmarks"])"""),
+                CodeBlock("""client = RecollectClient("https://tasks.example.com"; token = ENV["RECOLLECT_TOKEN"])
+rows = Recollect.rpc_query(client, "list_tasks"; kwargs = Dict("only_open" => true))
+Recollect.rpc_mutation(client, "add_task", ["Review benchmarks"])"""),
             ),
         ),
     )

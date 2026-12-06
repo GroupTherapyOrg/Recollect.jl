@@ -4,10 +4,10 @@
 # and PostgreSQL (`missing`, native `Bool`, `DateTime`, `JSONB`) into identical
 # concrete Julia `@table` structs.
 
-struct RecallRowStyle <: StructUtils.StructStyle end
+struct RecollectRowStyle <: StructUtils.StructStyle end
 
 """Trait returning `true` only for types declared with `@table struct ...`."""
-_is_recall_table(::Type) = false
+_is_recollect_table(::Type) = false
 
 function _parse_iso_epoch_ms(raw::AbstractString)::Union{Nothing, EpochMs}
     s = strip(String(raw))
@@ -46,7 +46,7 @@ function lift_value(::Type{T}, val) where {T}
         if Nothing <: T
             return nothing
         end
-        throw(RecallError(:null_violation, "Unexpected NULL/missing for non-nullable type $T"; status = 400))
+        throw(RecollectError(:null_violation, "Unexpected NULL/missing for non-nullable type $T"; status = 400))
     end
     if Nothing <: T
         inner = Base.nonnothingtype(T)
@@ -57,36 +57,36 @@ function lift_value(::Type{T}, val) where {T}
         if val isa Integer
             val == 0 && return false
             val == 1 && return true
-            throw(RecallError(:type_mismatch, "Cannot lift integer $val to Bool (expected 0 or 1)"; status = 400))
+            throw(RecollectError(:type_mismatch, "Cannot lift integer $val to Bool (expected 0 or 1)"; status = 400))
         end
         if val isa AbstractString
             lv = lowercase(strip(val))
             lv in ("true", "1", "t") && return true
             lv in ("false", "0", "f") && return false
-            throw(RecallError(:type_mismatch, "Cannot lift string \"$val\" to Bool"; status = 400))
+            throw(RecollectError(:type_mismatch, "Cannot lift string \"$val\" to Bool"; status = 400))
         end
-        throw(RecallError(:type_mismatch, "Cannot lift $(typeof(val)) to Bool"; status = 400))
+        throw(RecollectError(:type_mismatch, "Cannot lift $(typeof(val)) to Bool"; status = 400))
     elseif T === Int32
         try
             return Int32(val isa AbstractString ? parse(Int32, strip(val)) : val)
         catch
-            throw(RecallError(:type_mismatch, "Cannot lift $(typeof(val)) to Int32"; status = 400))
+            throw(RecollectError(:type_mismatch, "Cannot lift $(typeof(val)) to Int32"; status = 400))
         end
     elseif T === Int64
         try
             return Int64(val isa AbstractString ? parse(Int64, strip(val)) : val)
         catch
-            throw(RecallError(:type_mismatch, "Cannot lift $(typeof(val)) to Int64"; status = 400))
+            throw(RecollectError(:type_mismatch, "Cannot lift $(typeof(val)) to Int64"; status = 400))
         end
     elseif T === Float64
         f = try
             Float64(val isa AbstractString ? parse(Float64, strip(val)) : val)
         catch
-            throw(RecallError(:type_mismatch, "Cannot lift $(typeof(val)) to Float64"; status = 400))
+            throw(RecollectError(:type_mismatch, "Cannot lift $(typeof(val)) to Float64"; status = 400))
         end
         return check_finite(f)
     elseif T === String
-        val isa AbstractString || throw(RecallError(:type_mismatch, "Cannot lift $(typeof(val)) to String"; status = 400))
+        val isa AbstractString || throw(RecollectError(:type_mismatch, "Cannot lift $(typeof(val)) to String"; status = 400))
         return String(val)
     elseif T === EpochMs
         val isa EpochMs && return val
@@ -100,23 +100,23 @@ function lift_value(::Type{T}, val) where {T}
             end
             parsed_dt = _parse_iso_epoch_ms(s)
             parsed_dt !== nothing && return parsed_dt
-            throw(RecallError(:type_mismatch, "Cannot lift string \"$val\" to EpochMs"; status = 400))
+            throw(RecollectError(:type_mismatch, "Cannot lift string \"$val\" to EpochMs"; status = 400))
         end
-        throw(RecallError(:type_mismatch, "Cannot lift $(typeof(val)) to EpochMs"; status = 400))
+        throw(RecollectError(:type_mismatch, "Cannot lift $(typeof(val)) to EpochMs"; status = 400))
     elseif T <: Id
         val isa T && return val
-        val isa AbstractString || throw(RecallError(:type_mismatch, "Cannot lift $(typeof(val)) to $T"; status = 400))
+        val isa AbstractString || throw(RecollectError(:type_mismatch, "Cannot lift $(typeof(val)) to $T"; status = 400))
         try
             return T(String(val))
         catch e
-            throw(RecallError(:type_mismatch, sprint(showerror, e); status = 400))
+            throw(RecollectError(:type_mismatch, sprint(showerror, e); status = 400))
         end
     elseif T <: Enum
         val isa T && return val
         try
             return T(Int32(val isa AbstractString ? parse(Int32, strip(val)) : val))
         catch
-            throw(RecallError(:type_mismatch, "Cannot lift $(repr(val)) to enum $T"; status = 400))
+            throw(RecollectError(:type_mismatch, "Cannot lift $(repr(val)) to enum $T"; status = 400))
         end
     elseif T <: JSONValue
         val isa T && return val
@@ -136,9 +136,9 @@ function lift_value(::Type{T}, val) where {T}
             elseif inner === String && parsed isa AbstractString
                 return T(String(parsed))
             end
-            return T(StructUtils.make(inner, parsed, RecallRowStyle()))
+            return T(StructUtils.make(inner, parsed, RecollectRowStyle()))
         catch e
-            throw(RecallError(:type_mismatch, "Cannot lift value to $T: $(sprint(showerror, e))"; status = 400))
+            throw(RecollectError(:type_mismatch, "Cannot lift value to $T: $(sprint(showerror, e))"; status = 400))
         end
     elseif T === Vector{UInt8}
         val isa Vector{UInt8} && return val
@@ -147,7 +147,7 @@ function lift_value(::Type{T}, val) where {T}
             out = Vector{UInt8}(undef, length(val))
             for i in eachindex(val)
                 el = val[i]
-                (el isa Integer && 0 <= el <= 255) || throw(RecallError(:type_mismatch, "Cannot lift vector element $(repr(el)) to UInt8"; status = 400))
+                (el isa Integer && 0 <= el <= 255) || throw(RecollectError(:type_mismatch, "Cannot lift vector element $(repr(el)) to UInt8"; status = 400))
                 out[i] = UInt8(el)
             end
             return out
@@ -156,12 +156,12 @@ function lift_value(::Type{T}, val) where {T}
             try
                 return Base64.base64decode(val)
             catch
-                throw(RecallError(:type_mismatch, "Invalid Base64 for Vector{UInt8}"; status = 400))
+                throw(RecollectError(:type_mismatch, "Invalid Base64 for Vector{UInt8}"; status = 400))
             end
         end
-        throw(RecallError(:type_mismatch, "Cannot lift $(typeof(val)) to Vector{UInt8}"; status = 400))
+        throw(RecollectError(:type_mismatch, "Cannot lift $(typeof(val)) to Vector{UInt8}"; status = 400))
     else
-        return StructUtils.make(T, val, RecallRowStyle())
+        return StructUtils.make(T, val, RecollectRowStyle())
     end
 end
 
@@ -169,7 +169,7 @@ end
     lift_row(::Type{T}, row) -> T
 
 Materialize a DB row (`NamedTuple`, `AbstractDict`, or `Tables.AbstractRow`)
-into concrete `@table struct T` using `RecallRowStyle`.
+into concrete `@table struct T` using `RecollectRowStyle`.
 """
 function lift_row(::Type{T}, row)::T where {T}
     fnames = fieldnames(T)
@@ -231,7 +231,7 @@ end
 """
     row_to_wire(row::T) -> Dict{String, Any}
 
-Serialize a `@table` struct to canonical Recall wire JSON (with lossless string
+Serialize a `@table` struct to canonical Recollect wire JSON (with lossless string
 encoding for `Int64`, integer encoding for `EpochMs`/`Enum`, and `Id` string).
 """
 function row_to_wire(row::T)::Dict{String, Any} where {T}
@@ -262,7 +262,7 @@ end
 """
     row_to_changelog_dict(td, row) -> Dict{String, Any}
 
-Serialize a storage row dict into canonical, backend-neutral JSON for `_recall_changelog`:
+Serialize a storage row dict into canonical, backend-neutral JSON for `_recollect_changelog`:
 `EpochMs`/`DateTime` -> `Int64` UTC ms, `Vector{UInt8}` -> Base64 `String`,
 `JSONValue`/`JSON.LazyValue` -> JSON text `String`, `Bool` -> `Bool`.
 """
@@ -307,7 +307,7 @@ end
 """
     changelog_dict_to_row(td, raw, dialect) -> Dict{String, Any}
 
-Restore a parsed `_recall_changelog` JSON dict into exact `dialect` storage types
+Restore a parsed `_recollect_changelog` JSON dict into exact `dialect` storage types
 (`DateTime` for `:postgres` `epoch_ms`, `Int64` for `:sqlite` `epoch_ms`, `Vector{UInt8}` for `bytes`).
 """
 function changelog_dict_to_row(td, raw::AbstractDict, dialect::Symbol = :sqlite)::Dict{String, Any}

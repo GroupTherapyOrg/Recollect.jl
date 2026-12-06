@@ -3,18 +3,18 @@
 # Zero HTTP.jl dependency: works cleanly inside Pluto notebooks,
 # Snapshot.jl, Therapy.jl, and standalone Julia scripts.
 
-struct RecallClient
+struct RecollectClient
     base_url::String
     token::Union{Nothing, String}
 end
 
-function RecallClient(base_url::AbstractString; token::Union{Nothing, AbstractString} = nothing)
+function RecollectClient(base_url::AbstractString; token::Union{Nothing, AbstractString} = nothing)
     u = rstrip(String(base_url), '/')
-    return RecallClient(u, token === nothing ? nothing : String(token))
+    return RecollectClient(u, token === nothing ? nothing : String(token))
 end
 
-function _rpc_post(client::RecallClient, body_dict::Dict{String, Any})
-    url = "$(client.base_url)/_recall/rpc"
+function _rpc_post(client::RecollectClient, body_dict::Dict{String, Any})
+    url = "$(client.base_url)/_recollect/rpc"
     headers = Pair{String, String}["Content-Type" => "application/json", "Accept" => "application/json"]
     if client.token !== nothing
         push!(headers, "Authorization" => "Bearer $(client.token)")
@@ -30,7 +30,7 @@ function _rpc_post(client::RecallClient, body_dict::Dict{String, Any})
         timeout = 30.0,
         throw = false,
     )
-    resp isa Downloads.RequestError && throw(RecallError(:network_error, resp.message; status = 503))
+    resp isa Downloads.RequestError && throw(RecollectError(:network_error, resp.message; status = 503))
     raw = String(take!(out_buf))
     parsed = if isempty(raw)
         Dict{String, Any}()
@@ -45,13 +45,13 @@ function _rpc_post(client::RecallClient, body_dict::Dict{String, Any})
     if resp.status >= 400
         code = Symbol(String(Base.get(parsed, "errorCode", "rpc_error")))
         msg = String(Base.get(parsed, "errorMessage", raw))
-        throw(RecallError(code, msg; status = resp.status))
+        throw(RecollectError(code, msg; status = resp.status))
     end
     return parsed
 end
 
-"""Call a remote `@query` over HTTPS POST `/_recall/rpc`."""
-function call_query(client::RecallClient, name::Symbol, args...; return_type::Type = Any, kwargs...)
+"""Call a remote `@query` over HTTPS POST `/_recollect/rpc`."""
+function call_query(client::RecollectClient, name::Symbol, args...; return_type::Type = Any, kwargs...)
     res = _rpc_post(client, Dict{String, Any}(
         "kind" => "query",
         "udfPath" => String(name),
@@ -62,8 +62,8 @@ function call_query(client::RecallClient, name::Symbol, args...; return_type::Ty
     return _lift_rpc_result(return_type, val)
 end
 
-"""Call a remote `@mutation` over HTTPS POST `/_recall/rpc`."""
-function call_mutation(client::RecallClient, name::Symbol, args...; return_type::Type = Any, kwargs...)
+"""Call a remote `@mutation` over HTTPS POST `/_recollect/rpc`."""
+function call_mutation(client::RecollectClient, name::Symbol, args...; return_type::Type = Any, kwargs...)
     res = _rpc_post(client, Dict{String, Any}(
         "kind" => "mutation",
         "udfPath" => String(name),
@@ -74,8 +74,8 @@ function call_mutation(client::RecallClient, name::Symbol, args...; return_type:
     return _lift_rpc_result(return_type, val)
 end
 
-"""Call a remote `@action` over HTTPS POST `/_recall/rpc`."""
-function call_action(client::RecallClient, name::Symbol, args...; return_type::Type = Any, kwargs...)
+"""Call a remote `@action` over HTTPS POST `/_recollect/rpc`."""
+function call_action(client::RecollectClient, name::Symbol, args...; return_type::Type = Any, kwargs...)
     res = _rpc_post(client, Dict{String, Any}(
         "kind" => "action",
         "udfPath" => String(name),
@@ -102,7 +102,7 @@ function _lift_rpc_result(::Type{T}, val) where {T}
     elseif T <: AbstractVector && val isa AbstractVector
         E = eltype(T)
         return E[_lift_rpc_result(E, x) for x in val]
-    elseif _is_recall_table(T) && val isa AbstractDict
+    elseif _is_recollect_table(T) && val isa AbstractDict
         return lift_row(T, val)
     else
         return lift_value(T, val)

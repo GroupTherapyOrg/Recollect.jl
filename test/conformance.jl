@@ -35,7 +35,7 @@ end
     @index by_owner_ts (owner_id, happened_at)
 end
 
-const CONF_SCHEMA = Recall.Schema(ConfOwner, ConfRecord)
+const CONF_SCHEMA = Recollect.Schema(ConfOwner, ConfRecord)
 
 @mutation auth = :public function conf_add_owner(ctx::MutationCtx, handle::String)::ConfOwner
     return insert!(ctx, ConfOwner; handle = handle)
@@ -185,7 +185,7 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
                 opt_rank = nothing,
             ).result
 
-            fetched = Recall.backend_with_snapshot(b) do ver
+            fetched = Recollect.backend_with_snapshot(b) do ver
                 ctx = QueryCtx(b, CONF_SCHEMA, nothing, ver, now_utc_ms(), ReadSet(), 0, 5000)
                 get(ctx, ConfRecord, r1.id)
             end
@@ -244,7 +244,7 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
 
             run_mutation(b, CONF_SCHEMA, conf_delete_record, r3.id)
             run_mutation(b, CONF_SCHEMA, conf_delete_record, r4.id)
-            after_del = Recall.backend_with_snapshot(b) do ver
+            after_del = Recollect.backend_with_snapshot(b) do ver
                 ctx = QueryCtx(b, CONF_SCHEMA, nothing, ver, now_utc_ms(), ReadSet(), 0, 5000)
                 get(ctx, ConfRecord, r3.id)
             end
@@ -263,7 +263,7 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
             catch e
                 e
             end
-            @test fk_err isa RecallError && fk_err.code === :foreign_key_violation && fk_err.status == 409
+            @test fk_err isa RecollectError && fk_err.code === :foreign_key_violation && fk_err.status == 409
 
             # Unique constraint violation MUST fail with :unique_violation (409)
             uniq_err = try
@@ -272,7 +272,7 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
             catch e
                 e
             end
-            @test uniq_err isa RecallError && uniq_err.code === :unique_violation && uniq_err.status == 409
+            @test uniq_err isa RecollectError && uniq_err.code === :unique_violation && uniq_err.status == 409
 
             # Deleting referenced parent MUST fail with :foreign_key_violation (409)
             child = run_mutation(b, CONF_SCHEMA, conf_add_record, o1.id, "held").result
@@ -282,7 +282,7 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
             catch e
                 e
             end
-            @test del_err isa RecallError && del_err.code === :foreign_key_violation && del_err.status == 409
+            @test del_err isa RecollectError && del_err.code === :foreign_key_violation && del_err.status == 409
 
             # Deleting child then parent succeeds
             run_mutation(b, CONF_SCHEMA, conf_delete_record, child.id)
@@ -307,7 +307,7 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
                 cur = nothing
                 pages = 0
                 while true
-                    pg = Recall.backend_with_snapshot(b) do ver
+                    pg = Recollect.backend_with_snapshot(b) do ver
                         ctx = QueryCtx(b, CONF_SCHEMA, nothing, ver, now_utc_ms(), ReadSet(), 0, 5000)
                         paginate(ctx, ConfRecord, :by_owner_title; eq = (o1.id,), cursor = cur, order = ord, limit = 4)
                     end
@@ -327,7 +327,7 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
             seen_ts = String[]
             cur = nothing
             while true
-                pg = Recall.backend_with_snapshot(b) do ver
+                pg = Recollect.backend_with_snapshot(b) do ver
                     ctx = QueryCtx(b, CONF_SCHEMA, nothing, ver, now_utc_ms(), ReadSet(), 0, 5000)
                     paginate(ctx, ConfRecord, :by_owner_ts; eq = (o1.id,), cursor = cur, order = :desc, limit = 6)
                 end
@@ -348,7 +348,7 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
             asc_ids = String[]
             cur = nothing
             while true
-                pg = Recall.backend_with_snapshot(b) do ver
+                pg = Recollect.backend_with_snapshot(b) do ver
                     ctx = QueryCtx(b, CONF_SCHEMA, nothing, ver, now_utc_ms(), ReadSet(), 0, 5000)
                     paginate(ctx, ConfRecord, :by_owner_rank; eq = (o_null.id,), cursor = cur, order = :asc, limit = 1)
                 end
@@ -362,7 +362,7 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
             desc_ids = String[]
             cur = nothing
             while true
-                pg = Recall.backend_with_snapshot(b) do ver
+                pg = Recollect.backend_with_snapshot(b) do ver
                     ctx = QueryCtx(b, CONF_SCHEMA, nothing, ver, now_utc_ms(), ReadSet(), 0, 5000)
                     paginate(ctx, ConfRecord, :by_owner_rank; eq = (o_null.id,), cursor = cur, order = :desc, limit = 1)
                 end
@@ -382,49 +382,49 @@ function run_backend_conformance_tests(make_backend::Function, name::AbstractStr
             rec = run_mutation(b, CONF_SCHEMA, conf_add_record, o1.id, "occ-row"; happened_at = t_target, payload = UInt8[0xaa, 0xbb]).result
 
             # Snapshot before concurrent EpochMs update: ReadSet ranges over o1's by_owner_ts
-            v_snap = Recall.backend_version(b)
+            v_snap = Recollect.backend_version(b)
             rs_ts = ReadSet()
-            dialect = Recall.backend_dialect(b)
+            dialect = Recollect.backend_dialect(b)
             push!(rs_ts.entries, ReadEntry(
                 "conf_record",
                 "by_owner_ts",
-                Any[Recall.lower_value(o1.id, dialect)],
-                Recall.lower_value(EpochMs(Int64(1700000099000)), dialect),
-                Recall.lower_value(EpochMs(Int64(1700000100000)), dialect),
+                Any[Recollect.lower_value(o1.id, dialect)],
+                Recollect.lower_value(EpochMs(Int64(1700000099000)), dialect),
+                Recollect.lower_value(EpochMs(Int64(1700000100000)), dialect),
             ))
             # Concurrent commit modifies happened_at inside range -> MUST trigger OccConflictError
             run_mutation(b, CONF_SCHEMA, conf_patch_record, rec.id; happened_at = EpochMs(Int64(1700000099500)))
             ws = WriteSet()
             push!(ws.ops, WriteOp(:patch, "conf_record", rec.id.val, Dict{String, Any}("title" => "stale-write")))
-            @test_throws OccConflictError Recall.backend_commit_occ(b, CONF_SCHEMA, v_snap, rs_ts, ws)
+            @test_throws OccConflictError Recollect.backend_commit_occ(b, CONF_SCHEMA, v_snap, rs_ts, ws)
 
             # Non-overlapping commit on o2 succeeds cleanly
-            v_snap2 = Recall.backend_version(b)
+            v_snap2 = Recollect.backend_version(b)
             rs_o2 = ReadSet()
-            push!(rs_o2.entries, ReadEntry("conf_record", "by_owner_ts", Any[Recall.lower_value(o2.id, dialect)], nothing, nothing))
+            push!(rs_o2.entries, ReadEntry("conf_record", "by_owner_ts", Any[Recollect.lower_value(o2.id, dialect)], nothing, nothing))
             run_mutation(b, CONF_SCHEMA, conf_patch_record, rec.id; title = "o1-only")
             ws_o2 = WriteSet()
             new_o2_id = new_id(ConfRecord).val
-            dummy_row = Recall._struct_to_storage_dict(
+            dummy_row = Recollect._struct_to_storage_dict(
                 CONF_SCHEMA[ConfRecord],
                 ConfRecord(Id{ConfRecord}(new_o2_id), o2.id, "o2-row", false, Int32(0), Int64(0), 0.0, PRIO_MED, EpochMs(0), nothing, nothing, nothing, nothing),
                 dialect,
             )
             push!(ws_o2.ops, WriteOp(:insert, "conf_record", new_o2_id, dummy_row))
-            cver, _ = Recall.backend_commit_occ(b, CONF_SCHEMA, v_snap2, rs_o2, ws_o2)
+            cver, _ = Recollect.backend_commit_occ(b, CONF_SCHEMA, v_snap2, rs_o2, ws_o2)
             @test cver > v_snap2
 
             # Bounded changelog pruning (retention = 4): commit 6 more records -> watermark advances -> stale snapshot fails closed
-            v_old = Recall.backend_version(b)
+            v_old = Recollect.backend_version(b)
             for k in 1:6
                 run_mutation(b, CONF_SCHEMA, conf_add_record, o2.id, "prune-$k")
             end
             rs_any = ReadSet()
-            push!(rs_any.entries, ReadEntry("conf_record", "by_owner_title", Any[Recall.lower_value(o1.id, dialect)], nothing, nothing))
-            @test_throws OccConflictError Recall.backend_commit_occ(b, CONF_SCHEMA, v_old, rs_any, WriteSet())
+            push!(rs_any.entries, ReadEntry("conf_record", "by_owner_title", Any[Recollect.lower_value(o1.id, dialect)], nothing, nothing))
+            @test_throws OccConflictError Recollect.backend_commit_occ(b, CONF_SCHEMA, v_old, rs_any, WriteSet())
 
             # SyncBroker + @action broadcast
-            app = RecallApp(b, CONF_SCHEMA)
+            app = RecollectApp(b, CONF_SCHEMA)
             pushed = String[]
             register_client!(app.broker, "c_act", f -> push!(pushed, f))
             init_tr = handle_sync_message!(app.broker, "c_act", Dict(

@@ -1,13 +1,13 @@
-module RecallPostgresExt
+module RecollectPostgresExt
 
-using Recall
+using Recollect
 using Postgres
 using Postgres: DBInterface
 using Dates
 using JSON
 using SHA
 
-mutable struct PostgresBackend <: Recall.AbstractRecallBackend
+mutable struct PostgresBackend <: Recollect.AbstractRecollectBackend
     pool::Postgres.ConnectionPool
     dsn::String
     changelog_retention::Int
@@ -15,9 +15,9 @@ end
 
 PostgresBackend(pool::Postgres.ConnectionPool, dsn::String) = PostgresBackend(pool, dsn, 2048)
 
-Recall.backend_dialect(::PostgresBackend)::Symbol = :postgres
+Recollect.backend_dialect(::PostgresBackend)::Symbol = :postgres
 
-const _PG_SNAPSHOT_CONN_KEY = :_recall_pg_snapshot_conn
+const _PG_SNAPSHOT_CONN_KEY = :_recollect_pg_snapshot_conn
 
 function _pg_with_conn(f::Function, b::PostgresBackend)
     pinned = get(task_local_storage(), _PG_SNAPSHOT_CONN_KEY, nothing)
@@ -37,27 +37,27 @@ function _map_pg_error(e, snapshot_ver::Int64 = Int64(0), cur_ver::Int64 = Int64
     end
     msg = sprint(showerror, e)
     if code == "40001" || occursin("40001", msg) || occursin("could not serialize access", msg)
-        throw(Recall.OccConflictError(snapshot_ver, cur_ver))
+        throw(Recollect.OccConflictError(snapshot_ver, cur_ver))
     elseif code == "23505" || occursin("23505", msg) || occursin("duplicate key value violates unique constraint", msg)
-        throw(Recall.RecallError(:unique_violation, msg; status = 409))
+        throw(Recollect.RecollectError(:unique_violation, msg; status = 409))
     elseif code == "23503" || occursin("23503", msg) || occursin("violates foreign key constraint", msg)
-        throw(Recall.RecallError(:foreign_key_violation, msg; status = 409))
+        throw(Recollect.RecollectError(:foreign_key_violation, msg; status = 409))
     elseif code == "23502" || code == "23514" || occursin("violates not-null constraint", msg) || occursin("violates check constraint", msg)
-        throw(Recall.RecallError(:constraint_violation, msg; status = 400))
+        throw(Recollect.RecollectError(:constraint_violation, msg; status = 400))
     elseif code == "57014" || occursin("canceling statement due to statement timeout", msg)
-        throw(Recall.RecallError(:query_timeout, msg; status = 504))
+        throw(Recollect.RecollectError(:query_timeout, msg; status = 504))
     end
     rethrow(e)
 end
 
-function _pg_row_to_dict(td::Recall.TableDef, row)::Dict{String, Any}
+function _pg_row_to_dict(td::Recollect.TableDef, row)::Dict{String, Any}
     d = Dict{String, Any}()
     for col in td.columns
         v = getproperty(row, col.name)
         if v === missing
             d[String(col.name)] = nothing
         elseif v isa Dates.TimeType
-            d[String(col.name)] = Recall.EpochMs(Dates.DateTime(v)).ms
+            d[String(col.name)] = Recollect.EpochMs(Dates.DateTime(v)).ms
         elseif col.type_tag == "bytes" && v isa AbstractVector{UInt8}
             d[String(col.name)] = Vector{UInt8}(v)
         elseif v isa JSON.LazyValue
@@ -75,13 +75,13 @@ function _pg_bind_val(v)
     return v === nothing ? missing : v
 end
 
-function _pg_placeholder(col::Recall.ColumnDef, idx::Int)::String
+function _pg_placeholder(col::Recollect.ColumnDef, idx::Int)::String
     return col.type_tag == "json" ? "\$$idx::jsonb" : "\$$idx"
 end
 
-function Recall.postgres_backend(
+function Recollect.postgres_backend(
     dsn::AbstractString,
-    schema::Recall.Schema;
+    schema::Recollect.Schema;
     pool_size::Int = 8,
     allow_destructive::Bool = false,
     allow_staged_expand::Bool = false,
@@ -100,15 +100,15 @@ function Recall.postgres_backend(
     end
     Postgres.with_connection(pool) do conn
         DBInterface.execute(conn, """
-            CREATE TABLE IF NOT EXISTS _recall_meta (
+            CREATE TABLE IF NOT EXISTS _recollect_meta (
                 key TEXT PRIMARY KEY,
                 val TEXT NOT NULL
             );
         """)
-        DBInterface.execute(conn, "INSERT INTO _recall_meta (key, val) VALUES ('commit_ver', '0') ON CONFLICT (key) DO NOTHING;")
-        DBInterface.execute(conn, "INSERT INTO _recall_meta (key, val) VALUES ('min_retained_seq', '0') ON CONFLICT (key) DO NOTHING;")
+        DBInterface.execute(conn, "INSERT INTO _recollect_meta (key, val) VALUES ('commit_ver', '0') ON CONFLICT (key) DO NOTHING;")
+        DBInterface.execute(conn, "INSERT INTO _recollect_meta (key, val) VALUES ('min_retained_seq', '0') ON CONFLICT (key) DO NOTHING;")
         DBInterface.execute(conn, """
-            CREATE TABLE IF NOT EXISTS _recall_changelog (
+            CREATE TABLE IF NOT EXISTS _recollect_changelog (
                 id BIGSERIAL PRIMARY KEY,
                 seq BIGINT NOT NULL,
                 table_name TEXT NOT NULL,
@@ -117,9 +117,9 @@ function Recall.postgres_backend(
                 post_json JSONB
             );
         """)
-        DBInterface.execute(conn, "CREATE INDEX IF NOT EXISTS idx_recall_changelog_seq ON _recall_changelog (seq);")
+        DBInterface.execute(conn, "CREATE INDEX IF NOT EXISTS idx_recollect_changelog_seq ON _recollect_changelog (seq);")
         DBInterface.execute(conn, """
-            CREATE TABLE IF NOT EXISTS _recall_migrations (
+            CREATE TABLE IF NOT EXISTS _recollect_migrations (
                 idx INTEGER PRIMARY KEY,
                 tag TEXT NOT NULL,
                 checksum TEXT NOT NULL,
@@ -128,13 +128,13 @@ function Recall.postgres_backend(
         """)
     end
     b = PostgresBackend(pool, dsn_str, max(1, changelog_retention))
-    Recall.migrate!(b, schema; allow_destructive = allow_destructive, allow_staged_expand = allow_staged_expand)
+    Recollect.migrate!(b, schema; allow_destructive = allow_destructive, allow_staged_expand = allow_staged_expand)
     return b
 end
 
-function Recall.migrate!(
+function Recollect.migrate!(
     b::PostgresBackend,
-    schema::Recall.Schema;
+    schema::Recollect.Schema;
     allow_destructive::Bool = false,
     allow_staged_expand::Bool = false,
 )::Dict{String, Any}
@@ -142,18 +142,18 @@ function Recall.migrate!(
         DBInterface.execute(conn, "BEGIN;")
         try
             prev_raw = nothing
-            for row in DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'schema_snapshot' FOR UPDATE")
+            for row in DBInterface.execute(conn, "SELECT val FROM _recollect_meta WHERE key = 'schema_snapshot' FOR UPDATE")
                 prev_raw = String(row.val)
                 break
             end
             prev_snap = prev_raw === nothing ? nothing : JSON.parse(prev_raw)
-            mp = Recall.plan(schema; prev_snapshot = prev_snap)
+            mp = Recollect.plan(schema; prev_snapshot = prev_snap)
             if isempty(mp.ops)
                 if prev_snap === nothing
                     DBInterface.execute(
                         conn,
-                        "INSERT INTO _recall_meta (key, val) VALUES ('schema_snapshot', \$1) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val",
-                        (Recall.schema_json(schema),),
+                        "INSERT INTO _recollect_meta (key, val) VALUES ('schema_snapshot', \$1) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val",
+                        (Recollect.schema_json(schema),),
                     )
                 end
                 DBInterface.execute(conn, "COMMIT;")
@@ -165,15 +165,15 @@ function Recall.migrate!(
                     "to_sha256" => mp.to_sha256,
                 )
             end
-            stmts = Recall.compile_migration_sql(mp, :postgres; allow_destructive = allow_destructive, allow_staged_expand = allow_staged_expand)
-            next_snap = Recall._persisted_snapshot_after_migrate(schema, mp, allow_staged_expand)
-            next_snap_json = Recall._canonical_json(next_snap)
+            stmts = Recollect.compile_migration_sql(mp, :postgres; allow_destructive = allow_destructive, allow_staged_expand = allow_staged_expand)
+            next_snap = Recollect._persisted_snapshot_after_migrate(schema, mp, allow_staged_expand)
+            next_snap_json = Recollect._canonical_json(next_snap)
             checksum = bytes2hex(SHA.sha256(next_snap_json))
             for stmt in stmts
                 DBInterface.execute(conn, stmt)
             end
             max_idx = 0
-            for row in DBInterface.execute(conn, "SELECT COALESCE(MAX(idx), 0)::integer AS m FROM _recall_migrations")
+            for row in DBInterface.execute(conn, "SELECT COALESCE(MAX(idx), 0)::integer AS m FROM _recollect_migrations")
                 max_idx = Int(row.m)
                 break
             end
@@ -181,12 +181,12 @@ function Recall.migrate!(
             tag = lpad(string(idx), 4, '0') * "_" * String(mp.safety)
             DBInterface.execute(
                 conn,
-                "INSERT INTO _recall_migrations (idx, tag, checksum, applied_at_ms) VALUES (\$1, \$2, \$3, \$4)",
-                (idx, tag, checksum, Recall.now_utc_ms().ms),
+                "INSERT INTO _recollect_migrations (idx, tag, checksum, applied_at_ms) VALUES (\$1, \$2, \$3, \$4)",
+                (idx, tag, checksum, Recollect.now_utc_ms().ms),
             )
             DBInterface.execute(
                 conn,
-                "INSERT INTO _recall_meta (key, val) VALUES ('schema_snapshot', \$1) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val",
+                "INSERT INTO _recollect_meta (key, val) VALUES ('schema_snapshot', \$1) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val",
                 (next_snap_json,),
             )
             DBInterface.execute(conn, "COMMIT;")
@@ -202,15 +202,15 @@ function Recall.migrate!(
             )
         catch e
             try DBInterface.execute(conn, "ROLLBACK;") catch end
-            e isa Recall.RecallError && rethrow(e)
+            e isa Recollect.RecollectError && rethrow(e)
             _map_pg_error(e)
         end
     end
 end
 
-function Recall.backend_version(b::PostgresBackend)::Int64
+function Recollect.backend_version(b::PostgresBackend)::Int64
     return _pg_with_conn(b) do conn
-        q = DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'commit_ver'")
+        q = DBInterface.execute(conn, "SELECT val FROM _recollect_meta WHERE key = 'commit_ver'")
         for row in q
             return parse(Int64, String(row.val))
         end
@@ -218,7 +218,7 @@ function Recall.backend_version(b::PostgresBackend)::Int64
     end
 end
 
-function Recall.backend_with_snapshot(f::Function, b::PostgresBackend)
+function Recollect.backend_with_snapshot(f::Function, b::PostgresBackend)
     pinned = get(task_local_storage(), _PG_SNAPSHOT_CONN_KEY, nothing)
     if pinned !== nothing && pinned[1] === b
         return f(pinned[3])
@@ -226,7 +226,7 @@ function Recall.backend_with_snapshot(f::Function, b::PostgresBackend)
     return Postgres.with_connection(b.pool) do conn
         DBInterface.execute(conn, "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;")
         ver = Int64(0)
-        for row in DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'commit_ver'")
+        for row in DBInterface.execute(conn, "SELECT val FROM _recollect_meta WHERE key = 'commit_ver'")
             ver = parse(Int64, String(row.val))
             break
         end
@@ -249,7 +249,7 @@ function Recall.backend_with_snapshot(f::Function, b::PostgresBackend)
     end
 end
 
-function Recall.backend_get(b::PostgresBackend, td::Recall.TableDef, id::String)::Union{Nothing, Dict{String, Any}}
+function Recollect.backend_get(b::PostgresBackend, td::Recollect.TableDef, id::String)::Union{Nothing, Dict{String, Any}}
     return _pg_with_conn(b) do conn
         q = DBInterface.execute(conn, "SELECT * FROM \"$(td.name)\" WHERE \"id\" = \$1 LIMIT 1", (id,))
         for row in q
@@ -259,7 +259,7 @@ function Recall.backend_get(b::PostgresBackend, td::Recall.TableDef, id::String)
     end
 end
 
-function Recall.backend_get_many(b::PostgresBackend, td::Recall.TableDef, ids::Vector{String})::Dict{String, Dict{String, Any}}
+function Recollect.backend_get_many(b::PostgresBackend, td::Recollect.TableDef, ids::Vector{String})::Dict{String, Dict{String, Any}}
     out = Dict{String, Dict{String, Any}}()
     isempty(ids) && return out
     return _pg_with_conn(b) do conn
@@ -277,13 +277,13 @@ function Recall.backend_get_many(b::PostgresBackend, td::Recall.TableDef, ids::V
 end
 
 function _pg_where_for_range(
-    td::Recall.TableDef,
-    ix::Recall.IndexDef,
+    td::Recollect.TableDef,
+    ix::Recollect.IndexDef,
     eq_vals::Vector{Any},
     rlo,
     rhi,
 )::Tuple{String, Vector{Any}}
-    col_by_sym = Dict{Symbol, Recall.ColumnDef}(c.name => c for c in td.columns)
+    col_by_sym = Dict{Symbol, Recollect.ColumnDef}(c.name => c for c in td.columns)
     where_clauses = String[]
     params = Any[]
     for (i, v) in enumerate(eq_vals)
@@ -316,10 +316,10 @@ function _pg_where_for_range(
     return (wsql, params)
 end
 
-function Recall.backend_query(
+function Recollect.backend_query(
     b::PostgresBackend,
-    td::Recall.TableDef,
-    ix::Recall.IndexDef,
+    td::Recollect.TableDef,
+    ix::Recollect.IndexDef,
     eq_vals::Vector{Any},
     rlo,
     rhi,
@@ -327,7 +327,7 @@ function Recall.backend_query(
     limit::Int,
 )::Vector{Dict{String, Any}}
     wsql, params = _pg_where_for_range(td, ix, eq_vals, rlo, rhi)
-    osql = Recall._sql_order_clause(ix, order)
+    osql = Recollect._sql_order_clause(ix, order)
     push!(params, limit)
     sql = "SELECT * FROM \"$(td.name)\"$wsql$osql LIMIT \$$(length(params))"
     return _pg_with_conn(b) do conn
@@ -339,10 +339,10 @@ function Recall.backend_query(
     end
 end
 
-function Recall.backend_paginate(
+function Recollect.backend_paginate(
     b::PostgresBackend,
-    td::Recall.TableDef,
-    ix::Recall.IndexDef,
+    td::Recollect.TableDef,
+    ix::Recollect.IndexDef,
     eq_vals::Vector{Any},
     after_cols::Union{Nothing, Vector{Any}},
     after_id::Union{Nothing, String},
@@ -351,7 +351,7 @@ function Recall.backend_paginate(
 )::Vector{Dict{String, Any}}
     where_clauses = String[]
     params = Any[]
-    Recall._append_keyset_where!(
+    Recollect._append_keyset_where!(
         where_clauses,
         params,
         td,
@@ -363,7 +363,7 @@ function Recall.backend_paginate(
         _pg_placeholder,
     )
     wsql = isempty(where_clauses) ? "" : " WHERE " * join(where_clauses, " AND ")
-    osql = Recall._sql_order_clause(ix, order)
+    osql = Recollect._sql_order_clause(ix, order)
     push!(params, limit)
     sql = "SELECT * FROM \"$(td.name)\"$wsql$osql LIMIT \$$(length(params))"
     return _pg_with_conn(b) do conn
@@ -375,10 +375,10 @@ function Recall.backend_paginate(
     end
 end
 
-function Recall.backend_count(
+function Recollect.backend_count(
     b::PostgresBackend,
-    td::Recall.TableDef,
-    ix::Recall.IndexDef,
+    td::Recollect.TableDef,
+    ix::Recollect.IndexDef,
     eq_vals::Vector{Any},
     rlo,
     rhi,
@@ -399,27 +399,27 @@ function _pg_json_str(v)::String
     return String(v)
 end
 
-function _decode_pg_changelog_row(schema::Recall.Schema, ch_row)::Recall.ChangeRecord
+function _decode_pg_changelog_row(schema::Recollect.Schema, ch_row)::Recollect.ChangeRecord
     tname = String(ch_row.table_name)
     td = Base.get(schema.by_name, tname, nothing)
     pre = if ch_row.pre_json === missing
         nothing
     else
         p = JSON.parse(_pg_json_str(ch_row.pre_json))
-        td === nothing ? p : Recall.changelog_dict_to_row(td, p, :postgres)
+        td === nothing ? p : Recollect.changelog_dict_to_row(td, p, :postgres)
     end
     post = if ch_row.post_json === missing
         nothing
     else
         p = JSON.parse(_pg_json_str(ch_row.post_json))
-        td === nothing ? p : Recall.changelog_dict_to_row(td, p, :postgres)
+        td === nothing ? p : Recollect.changelog_dict_to_row(td, p, :postgres)
     end
-    return Recall.ChangeRecord(Int64(ch_row.seq), tname, String(ch_row.row_id), pre, post)
+    return Recollect.ChangeRecord(Int64(ch_row.seq), tname, String(ch_row.row_id), pre, post)
 end
 
 function _prune_pg_changelog!(conn, retention::Int)
     total = 0
-    for row in DBInterface.execute(conn, "SELECT COUNT(*)::bigint AS cnt FROM _recall_changelog")
+    for row in DBInterface.execute(conn, "SELECT COUNT(*)::bigint AS cnt FROM _recollect_changelog")
         total = Int(row.cnt)
         break
     end
@@ -427,7 +427,7 @@ function _prune_pg_changelog!(conn, retention::Int)
     cutoff_seq = nothing
     for row in DBInterface.execute(
         conn,
-        "SELECT seq FROM _recall_changelog ORDER BY seq DESC, id DESC LIMIT 1 OFFSET \$1",
+        "SELECT seq FROM _recollect_changelog ORDER BY seq DESC, id DESC LIMIT 1 OFFSET \$1",
         (retention - 1,),
     )
         cutoff_seq = Int64(row.seq)
@@ -435,74 +435,74 @@ function _prune_pg_changelog!(conn, retention::Int)
     end
     cutoff_seq === nothing && return nothing
     max_evicted = nothing
-    for row in DBInterface.execute(conn, "SELECT MAX(seq) AS m FROM _recall_changelog WHERE seq < \$1", (cutoff_seq,))
+    for row in DBInterface.execute(conn, "SELECT MAX(seq) AS m FROM _recollect_changelog WHERE seq < \$1", (cutoff_seq,))
         max_evicted = row.m === missing ? nothing : Int64(row.m)
         break
     end
     max_evicted === nothing && return nothing
-    DBInterface.execute(conn, "DELETE FROM _recall_changelog WHERE seq < \$1", (cutoff_seq,))
+    DBInterface.execute(conn, "DELETE FROM _recollect_changelog WHERE seq < \$1", (cutoff_seq,))
     cur_min = Int64(0)
-    for row in DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'min_retained_seq'")
+    for row in DBInterface.execute(conn, "SELECT val FROM _recollect_meta WHERE key = 'min_retained_seq'")
         cur_min = parse(Int64, String(row.val))
         break
     end
     if max_evicted > cur_min
         DBInterface.execute(
             conn,
-            "INSERT INTO _recall_meta (key, val) VALUES ('min_retained_seq', \$1) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val",
+            "INSERT INTO _recollect_meta (key, val) VALUES ('min_retained_seq', \$1) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val",
             (string(max_evicted),),
         )
     end
     return nothing
 end
 
-function Recall.backend_commit_occ(
+function Recollect.backend_commit_occ(
     b::PostgresBackend,
-    schema::Recall.Schema,
+    schema::Recollect.Schema,
     snapshot_ver::Int64,
-    read_set::Recall.ReadSet,
-    write_set::Recall.WriteSet,
-)::Tuple{Int64, Vector{Recall.ChangeRecord}}
+    read_set::Recollect.ReadSet,
+    write_set::Recollect.WriteSet,
+)::Tuple{Int64, Vector{Recollect.ChangeRecord}}
     return Postgres.with_connection(b.pool) do conn
         cur_ver = Int64(0)
         DBInterface.execute(conn, "BEGIN ISOLATION LEVEL SERIALIZABLE;")
         try
-            for row in DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'commit_ver' FOR UPDATE")
+            for row in DBInterface.execute(conn, "SELECT val FROM _recollect_meta WHERE key = 'commit_ver' FOR UPDATE")
                 cur_ver = parse(Int64, String(row.val))
                 break
             end
             min_retained = Int64(0)
-            for row in DBInterface.execute(conn, "SELECT val FROM _recall_meta WHERE key = 'min_retained_seq'")
+            for row in DBInterface.execute(conn, "SELECT val FROM _recollect_meta WHERE key = 'min_retained_seq'")
                 min_retained = parse(Int64, String(row.val))
                 break
             end
             if cur_ver > snapshot_ver && !isempty(read_set.entries)
                 if snapshot_ver < min_retained
                     DBInterface.execute(conn, "ROLLBACK;")
-                    throw(Recall.OccConflictError(snapshot_ver, cur_ver))
+                    throw(Recollect.OccConflictError(snapshot_ver, cur_ver))
                 end
                 q_cl = DBInterface.execute(
                     conn,
-                    "SELECT seq, table_name, row_id, pre_json::text AS pre_json, post_json::text AS post_json FROM _recall_changelog WHERE seq > \$1",
+                    "SELECT seq, table_name, row_id, pre_json::text AS pre_json, post_json::text AS post_json FROM _recollect_changelog WHERE seq > \$1",
                     (snapshot_ver,),
                 )
                 for ch_row in q_cl
                     ch = _decode_pg_changelog_row(schema, ch_row)
-                    if Recall.change_overlaps_read_set(ch, schema, read_set)
+                    if Recollect.change_overlaps_read_set(ch, schema, read_set)
                         DBInterface.execute(conn, "ROLLBACK;")
-                        throw(Recall.OccConflictError(snapshot_ver, cur_ver))
+                        throw(Recollect.OccConflictError(snapshot_ver, cur_ver))
                     end
                 end
             end
             if isempty(write_set.ops)
                 DBInterface.execute(conn, "COMMIT;")
-                return (cur_ver, Recall.ChangeRecord[])
+                return (cur_ver, Recollect.ChangeRecord[])
             end
             next_ver = cur_ver + Int64(1)
-            changes = Recall.ChangeRecord[]
+            changes = Recollect.ChangeRecord[]
             for op in write_set.ops
                 td = schema[op.table]
-                col_by_name = Dict{String, Recall.ColumnDef}(String(c.name) => c for c in td.columns)
+                col_by_name = Dict{String, Recollect.ColumnDef}(String(c.name) => c for c in td.columns)
                 pre = nothing
                 for r in DBInterface.execute(conn, "SELECT * FROM \"$(td.name)\" WHERE \"id\" = \$1 LIMIT 1", (op.id,))
                     pre = _pg_row_to_dict(td, r)
@@ -526,9 +526,9 @@ function Recall.backend_commit_occ(
                     end
                     DBInterface.execute(conn, sql_ins, vals)
                     post = copy(op.data)
-                    push!(changes, Recall.ChangeRecord(next_ver, td.name, op.id, pre, post))
+                    push!(changes, Recollect.ChangeRecord(next_ver, td.name, op.id, pre, post))
                 elseif op.kind === :patch
-                    pre === nothing && throw(Recall.RecallError(:not_found, "Row $(op.id) not found in $(td.name)"; status = 404))
+                    pre === nothing && throw(Recollect.RecollectError(:not_found, "Row $(op.id) not found in $(td.name)"; status = 404))
                     ks = sort(collect(keys(op.data)))
                     isempty(ks) && continue
                     sets = join(["\"$k\" = $(_pg_placeholder(col_by_name[k], i))" for (i, k) in enumerate(ks)], ", ")
@@ -536,50 +536,50 @@ function Recall.backend_commit_occ(
                     DBInterface.execute(conn, "UPDATE \"$(td.name)\" SET $sets WHERE \"id\" = \$$(length(ks) + 1)", vals)
                     post = copy(pre)
                     for (k, v) in op.data; post[k] = v; end
-                    push!(changes, Recall.ChangeRecord(next_ver, td.name, op.id, pre, post))
+                    push!(changes, Recollect.ChangeRecord(next_ver, td.name, op.id, pre, post))
                 elseif op.kind === :delete
                     DBInterface.execute(conn, "DELETE FROM \"$(td.name)\" WHERE \"id\" = \$1", (op.id,))
-                    pre !== nothing && push!(changes, Recall.ChangeRecord(next_ver, td.name, op.id, pre, nothing))
+                    pre !== nothing && push!(changes, Recollect.ChangeRecord(next_ver, td.name, op.id, pre, nothing))
                 end
             end
             for ch in changes
                 td = schema[ch.table]
-                pre_str = ch.pre_row === nothing ? missing : JSON.json(Recall.row_to_changelog_dict(td, ch.pre_row))
-                post_str = ch.post_row === nothing ? missing : JSON.json(Recall.row_to_changelog_dict(td, ch.post_row))
+                pre_str = ch.pre_row === nothing ? missing : JSON.json(Recollect.row_to_changelog_dict(td, ch.pre_row))
+                post_str = ch.post_row === nothing ? missing : JSON.json(Recollect.row_to_changelog_dict(td, ch.post_row))
                 DBInterface.execute(
                     conn,
-                    "INSERT INTO _recall_changelog (seq, table_name, row_id, pre_json, post_json) VALUES (\$1, \$2, \$3, \$4::jsonb, \$5::jsonb)",
+                    "INSERT INTO _recollect_changelog (seq, table_name, row_id, pre_json, post_json) VALUES (\$1, \$2, \$3, \$4::jsonb, \$5::jsonb)",
                     (ch.seq, ch.table, ch.id, pre_str, post_str),
                 )
             end
             _prune_pg_changelog!(conn, b.changelog_retention)
-            DBInterface.execute(conn, "UPDATE _recall_meta SET val = \$1 WHERE key = 'commit_ver'", (string(next_ver),))
+            DBInterface.execute(conn, "UPDATE _recollect_meta SET val = \$1 WHERE key = 'commit_ver'", (string(next_ver),))
             DBInterface.execute(conn, "COMMIT;")
             return (next_ver, changes)
         catch e
             try DBInterface.execute(conn, "ROLLBACK;") catch end
-            e isa Recall.RecallError && rethrow(e)
-            e isa Recall.OccConflictError && rethrow(e)
+            e isa Recollect.RecollectError && rethrow(e)
+            e isa Recollect.OccConflictError && rethrow(e)
             _map_pg_error(e, snapshot_ver, cur_ver)
         end
     end
 end
 
-function Recall.backend_changes_since(b::PostgresBackend, since_ver::Int64)::Vector{Recall.ChangeRecord}
+function Recollect.backend_changes_since(b::PostgresBackend, since_ver::Int64)::Vector{Recollect.ChangeRecord}
     return _pg_with_conn(b) do conn
-        out = Recall.ChangeRecord[]
+        out = Recollect.ChangeRecord[]
         q = DBInterface.execute(
             conn,
-            "SELECT seq, table_name, row_id, pre_json::text AS pre_json, post_json::text AS post_json FROM _recall_changelog WHERE seq > \$1 ORDER BY id ASC",
+            "SELECT seq, table_name, row_id, pre_json::text AS pre_json, post_json::text AS post_json FROM _recollect_changelog WHERE seq > \$1 ORDER BY id ASC",
             (since_ver,),
         )
         for ch_row in q
             pre = ch_row.pre_json === missing ? nothing : JSON.parse(String(ch_row.pre_json))
             post = ch_row.post_json === missing ? nothing : JSON.parse(String(ch_row.post_json))
-            push!(out, Recall.ChangeRecord(Int64(ch_row.seq), String(ch_row.table_name), String(ch_row.row_id), pre, post))
+            push!(out, Recollect.ChangeRecord(Int64(ch_row.seq), String(ch_row.table_name), String(ch_row.row_id), pre, post))
         end
         out
     end
 end
 
-end # module RecallPostgresExt
+end # module RecollectPostgresExt

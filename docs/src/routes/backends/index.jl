@@ -3,10 +3,10 @@
 function BackendsPage()
     sections = [
         ("matrix", "Backend Parity Matrix"),
-        ("sqlite", "RecallSQLiteExt"),
-        ("postgres", "RecallPostgresExt"),
-        ("therapy-ext", "RecallTherapyExt"),
-        ("wasm-ext", "RecallWasmExt & snapshot.show"),
+        ("sqlite", "RecollectSQLiteExt"),
+        ("postgres", "RecollectPostgresExt"),
+        ("therapy-ext", "RecollectTherapyExt"),
+        ("wasm-ext", "RecollectWasmExt & snapshot.show"),
     ]
 
     return PageWithTOC(
@@ -19,7 +19,7 @@ function BackendsPage()
                 H1(:class => "rc-display text-3xl sm:text-4xl", "One contract, four storage targets"),
                 P(
                     :class => "rc-lede",
-                    "Recall.jl uses Julia package extensions so core installs stay lightweight with zero binary artifacts or HTTP.jl lock-in, working cleanly alongside Therapy.jl, Snapshot.jl, Pluto, and standalone scripts.",
+                    "Recollect.jl uses Julia package extensions so core installs stay lightweight with zero binary artifacts or HTTP.jl lock-in, working cleanly alongside Therapy.jl, Snapshot.jl, Pluto, and standalone scripts.",
                 ),
             ),
             Section(
@@ -45,7 +45,7 @@ function BackendsPage()
             Section(
                 :id => "sqlite",
                 :class => "space-y-3",
-                H2(:class => "rc-h2", "RecallSQLiteExt"),
+                H2(:class => "rc-h2", "RecollectSQLiteExt"),
                 P(
                     :class => "rc-prose",
                     "Activated automatically when ",
@@ -55,20 +55,20 @@ function BackendsPage()
                     ", ",
                     Code(:class => "rc-code", "STRICT"),
                     " tables, ",
-                    Code(:class => "rc-code", "_recall_migrations"),
+                    Code(:class => "rc-code", "_recollect_migrations"),
                     ", and bounded ",
-                    Code(:class => "rc-code", "_recall_changelog"),
+                    Code(:class => "rc-code", "_recollect_changelog"),
                     " retention.",
                 ),
-                CodeBlock("""using SQLite, Recall
+                CodeBlock("""using SQLite, Recollect
 
-backend = Recall.sqlite_backend("data/tasks.sqlite", SCHEMA; changelog_max_rows = 10_000)
-Recall.migrate!(backend, SCHEMA)"""),
+backend = Recollect.sqlite_backend("data/tasks.sqlite", SCHEMA; changelog_max_rows = 10_000)
+Recollect.migrate!(backend, SCHEMA)"""),
             ),
             Section(
                 :id => "postgres",
                 :class => "space-y-3",
-                H2(:class => "rc-h2", "RecallPostgresExt"),
+                H2(:class => "rc-h2", "RecollectPostgresExt"),
                 P(
                     :class => "rc-prose",
                     "Activated automatically when ",
@@ -91,23 +91,23 @@ Recall.migrate!(backend, SCHEMA)"""),
                     Code(:class => "rc-code", "BYTEA"),
                     ".",
                 ),
-                CodeBlock("""using Postgres, Recall
+                CodeBlock("""using Postgres, Recollect
 
-backend = Recall.postgres_backend(ENV["DATABASE_URL"], SCHEMA; statement_timeout_ms = 10_000)
-Recall.migrate!(backend, SCHEMA)"""),
+backend = Recollect.postgres_backend(ENV["DATABASE_URL"], SCHEMA; statement_timeout_ms = 10_000)
+Recollect.migrate!(backend, SCHEMA)"""),
             ),
             Section(
                 :id => "therapy-ext",
                 :class => "space-y-3",
-                H2(:class => "rc-h2", "RecallTherapyExt"),
+                H2(:class => "rc-h2", "RecollectTherapyExt"),
                 P(
                     :class => "rc-prose",
                     "Activated when ",
                     Code(:class => "rc-code", "Therapy.jl"),
                     " is loaded. Mounts ",
-                    Code(:class => "rc-code", "/_recall/rpc"),
+                    Code(:class => "rc-code", "/_recollect/rpc"),
                     " and ",
-                    Code(:class => "rc-code", "/_recall/ws"),
+                    Code(:class => "rc-code", "/_recollect/ws"),
                     " on your Therapy app and registers a ",
                     Code(:class => "rc-code", "Therapy.HostExtension"),
                     " so compiled WasmGC islands subscribe directly to reactive ",
@@ -120,22 +120,22 @@ Recall.migrate!(backend, SCHEMA)"""),
             Section(
                 :id => "wasm-ext",
                 :class => "space-y-3",
-                H2(:class => "rc-h2", "RecallWasmExt & snapshot.show"),
+                H2(:class => "rc-h2", "RecollectWasmExt & snapshot.show"),
                 P(
                     :class => "rc-prose",
                     "Activated when ",
                     Code(:class => "rc-code", "WasmTarget.jl"),
                     " is loaded. ",
-                    Code(:class => "rc-code", "Recall.compile_edge_bundle"),
+                    Code(:class => "rc-code", "Recollect.compile_edge_bundle"),
                     " emits ",
-                    Code(:class => "rc-code", "recall.bundle.json"),
+                    Code(:class => "rc-code", "recollect.bundle.json"),
                     " (schema DDL, safe migration ops, and verified metadata) alongside WasmGC modules for deployment to dedicated per-repo Cloudflare Durable Object origins on ",
                     A(:href => "https://snapshot.show", :target => "_blank", :rel => "noopener noreferrer", :class => "rc-link", "snapshot.show"),
                     ".",
                 ),
-                CodeBlock("""using WasmTarget, Recall
+                CodeBlock("""using WasmTarget, Recollect
 
-Recall.compile_edge_bundle(SCHEMA, entries, "dist/_recall"; allow_destructive = false)"""),
+Recollect.compile_edge_bundle(SCHEMA, entries, "dist/_recollect"; allow_destructive = false)"""),
             ),
         ),
     )

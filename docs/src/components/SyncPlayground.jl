@@ -1,4 +1,4 @@
-# SyncPlayground.jl: Interactive WasmGC island demonstrating Recall.jl's
+# SyncPlayground.jl: Interactive WasmGC island demonstrating Recollect.jl's
 # OCC commit log, ReadSet invalidation across dual subscriptions, and retry counter.
 
 @island hydrate = :eager function SyncPlayground()

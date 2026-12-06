@@ -1,21 +1,21 @@
 using Therapy
-using Recall
+using Recollect
 
 include(joinpath(@__DIR__, "src", "schema.jl"))
 
 function create_task_tracker_app()
-    backend = Recall.MemoryBackend(SCHEMA)
-    recall_app = Recall.RecallApp(backend, SCHEMA; target = :edge)
-    seed_demo_tasks!(recall_app)
+    backend = Recollect.MemoryBackend(SCHEMA)
+    recollect_app = Recollect.RecollectApp(backend, SCHEMA; target = :edge)
+    seed_demo_tasks!(recollect_app)
 
     app = App(
         routes_dir = joinpath(@__DIR__, "src", "routes"),
-        title = "Recall.jl Task Tracker",
+        title = "Recollect.jl Task Tracker",
         base_path = get(ENV, "SNAPSHOT_BASE_PATH", ""),
     )
-    dev_mode = lowercase(get(ENV, "RECALL_DEV_MODE", "false")) in ("1", "true", "yes")
-    Recall.mount!(app, recall_app; dev_mode = dev_mode)
-    return app, recall_app
+    dev_mode = lowercase(get(ENV, "RECOLLECT_DEV_MODE", "false")) in ("1", "true", "yes")
+    Recollect.mount!(app, recollect_app; dev_mode = dev_mode)
+    return app, recollect_app
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
@@ -25,7 +25,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
     if length(ARGS) >= 1 && ARGS[1] == "build"
         Therapy.build(app)
     else
-        println("Recall.jl Task Tracker running at http://$(host):$(port)")
+        println("Recollect.jl Task Tracker running at http://$(host):$(port)")
         Therapy.serve(app; host = host, port = port)
     end
 end

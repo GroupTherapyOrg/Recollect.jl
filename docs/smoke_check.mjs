@@ -1,4 +1,4 @@
-// Chromium Playwright smoke check for built Recall.jl docs (dist/).
+// Chromium Playwright smoke check for built Recollect.jl docs (dist/).
 // Usage: node docs/smoke_check.mjs [dist_dir]
 import fs from "node:fs";
 import http from "node:http";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(process.argv[2] || path.join(HERE, "dist"));
-const BASE_PREFIX = "/Recall.jl";
+const BASE_PREFIX = "/Recollect.jl";
 
 const candidates = [
   process.env.PLAYWRIGHT_NODE_MODULES,
@@ -105,9 +105,9 @@ try {
     if (!h1 || !h1.trim()) throw new Error(`Missing h1 on ${route}`);
   }
 
-  console.log("RECALL DOCS SMOKE OK: SyncPlayground + DarkModeToggle + all 5 routes verified");
+  console.log("RECOLLECT DOCS SMOKE OK: SyncPlayground + DarkModeToggle + all 5 routes verified");
   if (errors.length > 0) {
-    throw new Error("Recall docs smoke errors:\n" + errors.join("\n"));
+    throw new Error("Recollect docs smoke errors:\n" + errors.join("\n"));
   }
 } finally {
   await browser.close();
