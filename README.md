@@ -8,6 +8,7 @@
 A typed reactive database for Julia. Define your tables, queries, mutations, and live browser subscriptions in Julia, store data locally in SQLite or PostgreSQL, and deploy alongside [Therapy.jl](https://github.com/GroupTherapyOrg/Therapy.jl) and [snapshot.show](https://snapshot.show).
 
 [![CI](https://github.com/GroupTherapyOrg/Recollect.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/GroupTherapyOrg/Recollect.jl/actions/workflows/CI.yml)
+[![Docs](https://img.shields.io/badge/docs-live-389826.svg)](https://grouptherapyorg.github.io/Recollect.jl/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
 
 </div>
