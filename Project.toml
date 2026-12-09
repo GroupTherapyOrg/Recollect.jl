@@ -1,7 +1,7 @@
 name = "Recollect"
 uuid = "f6446480-6892-4a62-ad3e-d849aef8ca60"
 authors = ["Dale Black <djblack@uci.edu>"]
-version = "0.1.0"
+version = "0.1.1"
 
 # Zero HTTP.jl and zero _jll binary artifacts in core [deps] so Recollect.jl
 # stays lightweight across Therapy.jl, Snapshot.jl, Pluto, and standalone scripts.
