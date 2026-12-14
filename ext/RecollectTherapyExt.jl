@@ -1126,7 +1126,11 @@ function Recollect.mount!(
     allow_empty_ws_origin::Bool = false,
     max_rpc_body_bytes::Int = recollect_app.max_rpc_body_bytes,
     max_ws_connections::Int = 256,
-    max_ws_frames_per_sec::Int = 100,
+    max_ws_frames_per_sec::Int = 60,
+    max_ws_mutations_per_sec::Int = 4,
+    max_ws_frame_bytes::Int = 65536,
+    max_subs_per_client::Int = 64,
+    max_sub_args_bytes::Int = 4096,
 )
     bp = rstrip(String(base_path), '/')
     allowed_vec = String[String(o) for o in allowed_origins]
@@ -1161,8 +1165,17 @@ function Recollect.mount!(
                 body === nothing && return Therapy.json_response(Dict("ok" => false, "errorCode" => "empty_body"); status = 400)
                 st, payload = Recollect.handle_rpc_request(recollect_app, body; auth = auth, dev_mode = dev_mode)
                 return Therapy.json_response(payload; status = st, headers = ["Cache-Control" => "private, no-store"])
-            elseif dev_mode && path == "$(bp)/status" && uppercase(String(req.method)) == "GET"
-                return Therapy.json_response(Recollect.status_payload(recollect_app); headers = ["Cache-Control" => "no-store"])
+            elseif path == "$(bp)/status" && uppercase(String(req.method)) == "GET"
+                full = Recollect.status_payload(recollect_app)
+                if dev_mode
+                    return Therapy.json_response(full; headers = ["Cache-Control" => "no-store"])
+                end
+                minimal = Dict{String, Any}(
+                    "ok" => true,
+                    "engine" => Base.get(full, "engine", "Recollect.jl SQLite"),
+                    "commit_version" => Base.get(full, "commit_version", 0),
+                )
+                return Therapy.json_response(minimal; headers = ["Cache-Control" => "no-store"])
             elseif dev_mode && path == "$(bp)/schema" && uppercase(String(req.method)) == "GET"
                 sd = Recollect.schema_to_dict(recollect_app.schema)
                 mp = Recollect.plan(recollect_app.schema)
@@ -1236,6 +1249,8 @@ function Recollect.mount!(
         end; auth = ws_auth)
         win_start = time()
         win_count = 0
+        mut_win_start = time()
+        mut_win_count = 0
         try
             for raw in ws
                 now_t = time()
@@ -1249,8 +1264,8 @@ function Recollect.mount!(
                     continue
                 end
                 s = String(raw)
-                if ncodeunits(s) > 65536
-                    Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "frame_too_large", "errorMessage" => "WebSocket frame exceeds 64 KiB limit")))
+                if max_ws_frame_bytes > 0 && ncodeunits(s) > max_ws_frame_bytes
+                    Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "frame_too_large", "errorMessage" => "WebSocket frame exceeds $(max_ws_frame_bytes) byte limit")))
                     continue
                 end
                 msg = try
@@ -1263,12 +1278,31 @@ function Recollect.mount!(
                     Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(Dict("type" => "Error", "errorCode" => "invalid_frame", "errorMessage" => "Frame must be a JSON object")))
                     continue
                 end
+                if String(Base.get(msg, "type", "")) == "Mutation" && max_ws_mutations_per_sec > 0
+                    if now_t - mut_win_start >= 1.0
+                        mut_win_start = now_t
+                        mut_win_count = 0
+                    end
+                    mut_win_count += 1
+                    if mut_win_count > max_ws_mutations_per_sec
+                        Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(Dict(
+                            "type" => "MutationResponse",
+                            "requestId" => Base.get(msg, "requestId", ""),
+                            "success" => false,
+                            "errorCode" => "rate_limited",
+                            "errorMessage" => "WebSocket mutation rate limit exceeded",
+                        )))
+                        continue
+                    end
+                end
                 resp = Recollect.handle_sync_message!(
                     recollect_app.broker,
                     cid,
                     msg;
                     auth = ws_auth,
                     dev_mode = dev_mode,
+                    max_subs_per_client = max_subs_per_client,
+                    max_sub_args_bytes = max_sub_args_bytes,
                     max_row_bytes = recollect_app.max_row_bytes,
                 )
                 Recollect.send_to_client!(recollect_app.broker, cid, JSON.json(resp))

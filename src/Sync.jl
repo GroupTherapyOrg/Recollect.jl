@@ -276,6 +276,7 @@ function handle_sync_message!(
     auth::Union{Nothing, AuthContext} = nothing,
     dev_mode::Bool = false,
     max_subs_per_client::Int = 64,
+    max_sub_args_bytes::Int = 4096,
     max_row_bytes::Int = 32 * 1024,
 )::Dict{String, Any}
     mtype = String(Base.get(msg, "type", ""))
@@ -318,6 +319,10 @@ function handle_sync_message!(
                 raw_args = Base.get(m, "args", Any[])
                 raw_kwargs = Base.get(m, "kwargs", Dict{String, Any}())
                 try
+                    if max_sub_args_bytes > 0
+                        arg_bytes = ncodeunits(JSON.json(Dict("a" => raw_args, "k" => raw_kwargs)))
+                        arg_bytes > max_sub_args_bytes && throw(RecollectError(:sub_args_too_large, "Subscription arguments exceed $(max_sub_args_bytes) bytes"; status = 400))
+                    end
                     fdef = _lookup_function_by_name(broker.registry, :query, raw_qname)
                     fdef.auth === :internal && throw(RecollectError(:forbidden, "Internal query `$(fdef.name)` cannot be subscribed externally"; status = 403))
                     coerced_args = _coerce_call_args(fdef, raw_args)
